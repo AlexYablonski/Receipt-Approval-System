@@ -8,6 +8,10 @@ pydantic-settings==2.16.3
 # Reading file uploads (FastAPI needs it for multipart/form-data forms)
 python-multipart==0.0.34
 
+# Login: password hashing (Argon2id), and signing the session cookie (Starlette's session middleware needs it)
+argon2-cffi==25.1.0
+itsdangerous==2.2.0
+
 # Database and migrations
 SQLAlchemy==2.0.58
 alembic==1.20.1
