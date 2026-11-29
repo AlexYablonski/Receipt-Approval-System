@@ -2,7 +2,7 @@
 
 A lightweight web app where employees upload receipts, AI extracts the data, the employee reviews and submits, and a manager approves or rejects.
 
-> Work in progress. So far: the project scaffolding, the database schema (tables and migrations), the receipt extractor interface with a mock extractor, the status workflow, and receipt upload and storage.
+> Work in progress. So far: the project scaffolding, the database schema (tables and migrations), the receipt extractor interface with a mock extractor, the status workflow, receipt upload and storage, and login with demo users.
 
 ## Requirements
 
@@ -15,7 +15,7 @@ A lightweight web app where employees upload receipts, AI extracts the data, the
 docker compose up --build
 ```
 
-Open http://localhost:8000. Health check: http://localhost:8000/health
+Open http://localhost:8000 in **Chrome or Firefox** and log in with a demo account (see [Login and users](#login-and-users); Safari cannot keep the login over plain `http://`). Health check: http://localhost:8000/health
 
 The database is created and brought up to date automatically each time the container starts (`alembic upgrade head`). It is stored in `./data/app.db` on your machine, so it survives restarts.
 
@@ -41,8 +41,11 @@ Settings come from environment variables. For local use, copy `.env.example` to 
 | `MOCK_FAIL` | `true` makes every mock extraction fail (only used when `EXTRACTOR=mock`) | `false` |
 | `UPLOAD_DIR` | folder where uploaded receipt files are stored | `data/uploads` |
 | `MAX_UPLOAD_BYTES` | largest receipt file accepted, in bytes (1 or more) | `10485760` (10 MB) |
+| `SESSION_MAX_AGE_SECONDS` | how long a login lasts, in seconds (1 or more) | `28800` (8 hours) |
+| `DEMO_EMPLOYEE_EMAIL`, `DEMO_EMPLOYEE_PASSWORD` | the demo employee account (see [Login and users](#login-and-users)) | `demo-employee@example.com`, `demo-employee-password` |
+| `DEMO_MANAGER_EMAIL`, `DEMO_MANAGER_PASSWORD` | the demo manager account | `demo-manager@example.com`, `demo-manager-password` |
 
-An invalid `EXTRACTOR` value, a negative `MOCK_DELAY_SECONDS` or a `MAX_UPLOAD_BYTES` below 1 stops the app at startup with an error. A relative SQLite path in `DATABASE_URL`, and a relative `UPLOAD_DIR`, are relative to where the app starts (the repo root without Docker, `/app` in Docker).
+An invalid `EXTRACTOR` value, a negative `MOCK_DELAY_SECONDS`, a `MAX_UPLOAD_BYTES` or `SESSION_MAX_AGE_SECONDS` below 1, or a blank `DEMO_*` value stops the app at startup with an error. A relative SQLite path in `DATABASE_URL`, and a relative `UPLOAD_DIR`, are relative to where the app starts (the repo root without Docker, `/app` in Docker). There is deliberately no setting for the key that signs the login cookie (see [Login and users](#login-and-users)).
 
 ## Database
 
@@ -105,13 +108,43 @@ Design notes and limitations:
 
 Design notes and limitations:
 
-- **No login yet.** Until the auth module is built, `get_current_user` (`app/auth.py`) refuses every request with 401, so a browser cannot upload yet. Tests pick the user by replacing that dependency. There is no login-less bypass.
+- **No upload form yet.** The employee UI module builds it. Until then a receipt can be uploaded by logging in and posting the file with a tool such as curl, and the tests cover the endpoint (most of them pick the user by replacing `get_current_user`; `tests/test_auth.py` uses the real login).
 - **No receipt page yet.** The 303 redirect points at `/receipts/{id}`, which the employee UI module will build. Until then that address answers 404.
 - **Type check.** Only the start of the file is checked, so a damaged or hand-made file with a valid start is stored; the extractor then fails and the receipt moves to `FAILED`. A PDF must start with `%PDF-` exactly. HEIC (iPhone) and WebP images are not accepted.
 - **Size limit.** The web framework receives the whole upload into a temporary file before this code runs, so `MAX_UPLOAD_BYTES` protects the stored files and the extractor, not the server's bandwidth or temporary disk space. Limiting that needs a reverse proxy (for example nginx's `client_max_body_size`) in front of the app.
 - **PDFs and the extractor.** The mock extractor accepts any file. Ollama's vision models read images, not PDFs, so the live extractor module has to convert PDF pages to images.
 - **A crash between the commit and the background task** (for example a server restart) leaves the receipt in `UPLOADED`. The stale-state sweeper in Future improvements covers it.
 - **Errors** are plain HTTP status codes with a short JSON message. The employee UI module will show them in the page.
+
+## Login and users
+
+Employees and managers log in at `/login` with an email and a password. Every page except `/login`, `/health` and `/static` needs a login. Logging in always leads to `/`, which for now only shows who is logged in and a logout button (the employee and manager screens come in later modules).
+
+**Demo accounts.** When the app starts it creates two users if their emails are not in the database yet (`app/services/seed.py`), so a fresh clone works with no setup:
+
+| Role | Email | Password |
+| --- | --- | --- |
+| employee | `demo-employee@example.com` | `demo-employee-password` |
+| manager | `demo-manager@example.com` | `demo-manager-password` |
+
+These passwords are **fake, public and for evaluation only**. Set the `DEMO_*` variables (see Configuration) to use other values, and the app logs a warning at every start while a built-in demo password is in use. An existing user is never changed, so changing a `DEMO_*_PASSWORD` value later does not update a password that is already in the database. Emails are saved and matched trimmed and in lower case.
+
+How it works:
+
+- **Passwords** are hashed with Argon2id (the `argon2-cffi` library) before they are saved in `users.password_hash`. The library chooses a random salt and its recommended cost settings, and writes them into the hash string. The plain password is never stored or logged.
+- **The login** is a cookie that holds only the user's id, signed so it cannot be edited. The user is loaded from the database on every request, so a changed role or a deleted user takes effect at once. It lasts `SESSION_MAX_AGE_SECONDS` (8 hours). The cookie is `HttpOnly` (page scripts cannot read it), `SameSite=Lax` (browsers do not send it with requests started by other sites) and `Secure` (sent only over HTTPS).
+- **Logging out** is a POST that removes the cookie from that browser. A GET cannot log anyone out.
+- **Not logged in.** A browser opening a page is redirected to `/login`. An HTMX request gets `401` with an `HX-Redirect: /login` header (a plain redirect would put the login page inside a page fragment). Anything else gets `401` and a short JSON message.
+- **Login errors.** A wrong password and an unknown email get the same message, and an unknown email is still checked against a dummy hash, so neither the message nor the response time shows which emails exist.
+
+Design notes and limitations:
+
+- **The signing key is random and is created every time the app starts.** This is deliberate. A key written in the repository would be public, and anyone who knew it could forge a manager's cookie without a password. A key supplied through an environment variable would need a setup step before `docker compose up` works. Generating it at startup needs neither, and nothing secret is shipped. The costs: every restart or rebuild logs everyone out (running with `--reload` logs you out each time a Python file changes), and the app works only as a single server process, because a second process or container would have a different key and reject the first one's cookies. The start command runs one process, so this holds. There is no setting for the key on purpose; a real deployment needs one (see Future improvements).
+- **The cookie is always `Secure`.** Chrome and Firefox accept it on `http://localhost`, so local use works there. Safari does not, and neither does any other address served over plain `http://` (a LAN IP address or a host name), so login fails in those cases. Use Chrome or Firefox on `http://localhost:8000`, or put the app behind HTTPS.
+- **CSRF** (another site making a logged-in browser submit a form to this app) is handled only by `SameSite=Lax`. There is no per-form token, so the protection depends on the browser honoring that attribute, and the login form itself is not protected.
+- **A stolen cookie works until it expires.** The login lives in the cookie and nothing is stored on the server, so logging out removes it from that browser but cannot cancel a copy.
+- **No `next` parameter.** After login the user always lands on `/`, never on the page they first asked for. Returning to that page would need protection against open redirects (see Future improvements).
+- **Not built:** registration, password change or reset, account lockout, deactivating a user. The accounts are the two demo users.
 
 ## Tests
 
@@ -122,6 +155,9 @@ pytest
 ## Troubleshooting
 
 - **Docker on Linux, permission errors on `./data`:** the container runs as uid 1000 (a non-root user). This was tested on Docker Desktop for Windows, where it is handled for you. On Linux it works out of the box when your user's uid is 1000 (typically the first user account); otherwise change the owner of `data/` or set `user:` in `docker-compose.yml`. A wrongly owned `data/` usually shows up as a SQLite `unable to open database file` error from the migration step when the container starts.
+
+- **Login does not work in Safari, or on an address other than `http://localhost`:** the login cookie is `Secure`, so the browser only keeps it over HTTPS (Chrome and Firefox make an exception for `localhost`). Use Chrome or Firefox on `http://localhost:8000`.
+- **`RuntimeError: Could not create the demo users` at startup without Docker:** the database has not been migrated. Run `alembic upgrade head` first (see Run without Docker).
 
 ## AI tools used
 
@@ -150,3 +186,13 @@ _To be completed. Development log: `docs/AI_LOG.md`._
 - **Simultaneous decisions on one receipt.** Before saving a manager's decision, the workflow checks that the receipt is still `SUBMITTED`. That check and the write are two separate steps, so if two managers decide the same receipt at the same instant, both could pass the check, and the later write would win. With one manager in the assumed user network this is unlikely, and I accepted it for simplicity. The fix is a conditional update (`UPDATE receipts SET status = ... WHERE id = ? AND status = 'SUBMITTED'`) that checks how many rows changed, together with the manager assignment above so only one manager can decide a given receipt.
 - **Managers uploading their own receipts.** Today only employees can upload a receipt; the upload endpoint refuses a manager (403). A manager who travels or buys supplies has no way to expense it. Allowing it means dropping the role check in the upload workflow function and deciding who approves a manager's receipt, because a manager approving their own receipt is not blocked today. That depends on the manager assignment above: route a manager's receipt to a different manager, or to a second approver, and refuse self-approval in the workflow.
 - **Stored files in subfolders by owner.** Today every receipt file sits in one flat folder (`UPLOAD_DIR`) under a random name, so finding one person's files means looking each receipt up in the database. Storing them as `UPLOAD_DIR/<owner id>/<random name>` would make manual audits and per-user cleanup simple at scale (and keep any single folder from growing very large). The path would be built from `owner_id` and `generated_filename`, or the owner folder could be stored as part of `generated_filename`, which needs no schema change. Moving existing files is a one-off script. Hash-based file names were rejected, because identical uploads would then share one file and deleting one receipt would remove the file of another.
+- **From demo product to shipped product: accounts and secrets.** Several login choices exist so the project runs with no setup, and each would have to change before a real deployment:
+  - *Demo users with public passwords.* The two accounts and their passwords are written in the code and this README. A shipped product would have no built-in passwords: no automatic seeding (or seeding only when the operator supplies the values), a create-user command or an admin screen, and a forced password change at first login.
+  - *Random signing key.* The key is generated at every start (see Login and users), so restarts log everyone out and only one process works. A shipped product needs a persistent key from a secret store or an environment variable, ideally with support for rotating it, so sessions survive restarts and several processes or containers can share them.
+  - *HTTPS.* The cookie is already `Secure`; production needs the app behind HTTPS (TLS terminated by a reverse proxy), which also lifts the local-only Chrome/Firefox restriction.
+- **Account management.** Today there is no way to add a user, change a password, reset a forgotten one or deactivate someone. Needs invitations or an admin screen, a password reset by email, and an `is_active` flag on `users` (the same flag mentioned under departures above) that the login checks.
+- **Login hardening.** Rate limiting or temporary lockout after repeated failed logins, a minimum password length and a check against known leaked passwords, optional multi-factor authentication, and an audit record of logins. The password library can also report when a stored hash used older cost settings (`check_needs_rehash`), so hashes could be upgraded at the next successful login.
+- **Server-side sessions.** Today the login lives in the cookie, so a stolen cookie works until it expires and "log out everywhere" or ending a user's sessions after a password change is impossible. A `sessions` table (one migration) holding a random id in the cookie would allow revoking sessions.
+- **CSRF tokens.** Today only `SameSite=Lax` protects form posts. A per-session token in every form (and sent as a header by HTMX), or a check of the `Origin` header on every POST, would add protection that does not depend on the browser, including for the login form.
+- **Returning to the requested page after login (`next`).** Deliberately not built: after login the user always lands on `/`. If added, only local paths may be accepted (start with a single `/`, no `//`, no backslash), otherwise `/login?next=https://other-site` becomes an open redirect that sends a freshly logged-in user to a look-alike site.
+- **Role guard for pages.** Who may make each move is decided in the workflow, and routers only check that someone is logged in. Once the manager screens exist, a small dependency that refuses non-managers on manager-only pages (before any workflow call) would give them a clean 403 page.
