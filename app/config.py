@@ -20,6 +20,11 @@ class Settings(BaseSettings):
     # Folder where uploaded receipt files are stored. Relative to where the app starts, like database_url.
     upload_dir: Path = Path("data/uploads")
 
+    # Largest receipt file accepted, in bytes (default 10 MB). The upload is streamed to disk and
+    # stopped as soon as it goes over, but the web server has already received it by then, so this
+    # protects the stored files and the extractor, not the server's bandwidth (a reverse proxy would).
+    max_upload_bytes: int = Field(default=10 * 1024 * 1024, gt=0)
+
     # Seconds the mock extractor waits before returning, to imitate a slow AI call.
     # Tests set it to 0. A negative value stops the app at startup.
     mock_delay_seconds: float = Field(default=2.0, ge=0)
