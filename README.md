@@ -2,7 +2,7 @@
 
 A lightweight web app where employees upload receipts, AI extracts the data, the employee reviews and submits, and a manager approves or rejects.
 
-> Work in progress. So far: the project scaffolding, the database schema (tables and migrations), the receipt extractor interface with a mock extractor, and the status workflow.
+> Work in progress. So far: the project scaffolding, the database schema (tables and migrations), the receipt extractor interface with a mock extractor, the status workflow, and receipt upload and storage.
 
 ## Requirements
 
@@ -40,8 +40,9 @@ Settings come from environment variables. For local use, copy `.env.example` to 
 | `MOCK_DELAY_SECONDS` | seconds the mock extractor waits, 0 or more (only used when `EXTRACTOR=mock`) | `2` |
 | `MOCK_FAIL` | `true` makes every mock extraction fail (only used when `EXTRACTOR=mock`) | `false` |
 | `UPLOAD_DIR` | folder where uploaded receipt files are stored | `data/uploads` |
+| `MAX_UPLOAD_BYTES` | largest receipt file accepted, in bytes (1 or more) | `10485760` (10 MB) |
 
-An invalid `EXTRACTOR` value or a negative `MOCK_DELAY_SECONDS` stops the app at startup with an error. A relative SQLite path in `DATABASE_URL`, and a relative `UPLOAD_DIR`, are relative to where the app starts (the repo root without Docker, `/app` in Docker).
+An invalid `EXTRACTOR` value, a negative `MOCK_DELAY_SECONDS` or a `MAX_UPLOAD_BYTES` below 1 stops the app at startup with an error. A relative SQLite path in `DATABASE_URL`, and a relative `UPLOAD_DIR`, are relative to where the app starts (the repo root without Docker, `/app` in Docker).
 
 ## Database
 
@@ -93,6 +94,25 @@ Design notes and limitations:
 - **Commits.** Workflow functions add rows but do not commit. The caller commits once, so a status change, its audit event and any review row succeed or fail together. `process_receipt` runs after the response has been sent, as a background task, so it opens its own database session and commits itself.
 - **Failed extraction.** If the extractor raises `ExtractionError`, its message becomes the receipt's `failure_reason`. Any other error stores a generic reason and logs the details, so a receipt is not left in Processing.
 
+## Receipt upload and storage
+
+`POST /receipts` takes one file (form field `file`) from a logged-in employee, stores it, creates the receipt in `UPLOADED` with a `RECEIPT_UPLOADED` audit event, starts the extraction in the background and answers `303 See Other` with `Location: /receipts/{id}`. `GET /receipts/{id}/file` returns the stored file to the receipt's owner or to any manager. The code is split in three: `app/routers/receipts.py` handles the requests, `app/services/storage.py` checks, hashes and saves the bytes, and `register_upload` in `app/services/workflow.py` creates the row and the audit event.
+
+- **Accepted files.** JPEG, PNG and PDF, up to `MAX_UPLOAD_BYTES`. The type is decided from the first bytes of the file. The browser's `Content-Type` and the file name are supplied by the user, so they are ignored. A refused file gets 415 (wrong type), 413 (too large) or 400 (empty), and nothing is stored.
+- **Storage.** Files go to `UPLOAD_DIR` under a random name (`<32 hex characters>.<jpg|png|pdf>`); the extension comes from the detected type. The name the user's browser sent is kept in `receipts.original_filename` for display only, after dropping any folder part and non-printable characters. Each save creates the upload folder if it is missing, so deleting it by hand does no harm.
+- **Order of steps.** The file is streamed to a temporary name while its SHA-256 is computed, then renamed to its final name (an atomic step: the file appears whole or not at all). Only then is the database row created and committed, and the extraction starts after the response. So a row never points at a missing file. If the row cannot be saved, the stored file is deleted again.
+- **Who may upload.** Employees only. A manager gets 403 (see Future improvements). Only owners and managers can fetch a file; anyone else gets the same 404 as for a receipt that does not exist.
+
+Design notes and limitations:
+
+- **No login yet.** Until the auth module is built, `get_current_user` (`app/auth.py`) refuses every request with 401, so a browser cannot upload yet. Tests pick the user by replacing that dependency. There is no login-less bypass.
+- **No receipt page yet.** The 303 redirect points at `/receipts/{id}`, which the employee UI module will build. Until then that address answers 404.
+- **Type check.** Only the start of the file is checked, so a damaged or hand-made file with a valid start is stored; the extractor then fails and the receipt moves to `FAILED`. A PDF must start with `%PDF-` exactly. HEIC (iPhone) and WebP images are not accepted.
+- **Size limit.** The web framework receives the whole upload into a temporary file before this code runs, so `MAX_UPLOAD_BYTES` protects the stored files and the extractor, not the server's bandwidth or temporary disk space. Limiting that needs a reverse proxy (for example nginx's `client_max_body_size`) in front of the app.
+- **PDFs and the extractor.** The mock extractor accepts any file. Ollama's vision models read images, not PDFs, so the live extractor module has to convert PDF pages to images.
+- **A crash between the commit and the background task** (for example a server restart) leaves the receipt in `UPLOADED`. The stale-state sweeper in Future improvements covers it.
+- **Errors** are plain HTTP status codes with a short JSON message. The employee UI module will show them in the page.
+
 ## Tests
 
 ```bash
@@ -128,3 +148,5 @@ _To be completed. Development log: `docs/AI_LOG.md`._
   Thresholds would be environment variables, and every action the sweeper takes would be written as an audit event with no actor (the system).
 - **Manager assignment and org charts.** Today the system assumes one manager and one employee. Any manager can decide any submitted receipt, and nothing stops a manager from approving their own receipt. A real company needs each receipt to go to one specific manager. A first step is a nullable self-referencing `users.manager_id` (each employee has one manager), plus a `receipts.assigned_manager_id` copied when the receipt is submitted, so the receipt keeps a permanent record of who it was sent to even if the org chart changes later. That gives the manager a simple queue (their assigned, submitted receipts) and lets the workflow check that only that manager may decide, and that nobody decides their own receipt. Companies with several approvers per employee would need a many-to-many table and a way to choose one at submit time. This needs one migration (a column and a foreign key, rebuilt in batch mode on SQLite), seeded demo relationships, and changes to the manager screen and the workflow checks.
 - **Simultaneous decisions on one receipt.** Before saving a manager's decision, the workflow checks that the receipt is still `SUBMITTED`. That check and the write are two separate steps, so if two managers decide the same receipt at the same instant, both could pass the check, and the later write would win. With one manager in the assumed user network this is unlikely, and I accepted it for simplicity. The fix is a conditional update (`UPDATE receipts SET status = ... WHERE id = ? AND status = 'SUBMITTED'`) that checks how many rows changed, together with the manager assignment above so only one manager can decide a given receipt.
+- **Managers uploading their own receipts.** Today only employees can upload a receipt; the upload endpoint refuses a manager (403). A manager who travels or buys supplies has no way to expense it. Allowing it means dropping the role check in the upload workflow function and deciding who approves a manager's receipt, because a manager approving their own receipt is not blocked today. That depends on the manager assignment above: route a manager's receipt to a different manager, or to a second approver, and refuse self-approval in the workflow.
+- **Stored files in subfolders by owner.** Today every receipt file sits in one flat folder (`UPLOAD_DIR`) under a random name, so finding one person's files means looking each receipt up in the database. Storing them as `UPLOAD_DIR/<owner id>/<random name>` would make manual audits and per-user cleanup simple at scale (and keep any single folder from growing very large). The path would be built from `owner_id` and `generated_filename`, or the owner folder could be stored as part of `generated_filename`, which needs no schema change. Moving existing files is a one-off script. Hash-based file names were rejected, because identical uploads would then share one file and deleting one receipt would remove the file of another.
