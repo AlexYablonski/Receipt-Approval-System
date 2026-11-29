@@ -5,6 +5,9 @@ uvicorn==0.54.0
 Jinja2==3.1.6
 pydantic-settings==2.16.3
 
+# Reading file uploads (FastAPI needs it for multipart/form-data forms)
+python-multipart==0.0.34
+
 # Database and migrations
 SQLAlchemy==2.0.58
 alembic==1.20.1
