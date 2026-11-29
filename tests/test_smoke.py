@@ -14,8 +14,14 @@ def test_health_returns_ok():
     assert response.json()["status"] == "ok"
 
 
-def test_index_page_renders_with_htmx():
-    response = client.get("/")
+def test_index_page_sends_a_browser_to_the_login_page():
+    response = client.get("/", headers={"accept": "text/html"}, follow_redirects=False)
+    assert response.status_code == 303
+    assert response.headers["location"] == "/login"
+
+
+def test_login_page_renders_with_htmx():
+    response = client.get("/login")
     assert response.status_code == 200
     assert "htmx.org@2.0.11" in response.text
 
