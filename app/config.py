@@ -32,5 +32,17 @@ class Settings(BaseSettings):
     # When true, every mock extraction fails, to exercise the FAILED and retry paths.
     mock_fail: bool = False
 
+    # How long a login lasts, in seconds (default 8 hours). Applies to the browser's cookie and, again,
+    # to the server's check of the cookie's signature.
+    session_max_age_seconds: int = Field(default=8 * 60 * 60, gt=0)
+
+    # The two demo users created at app startup if their email is not in the database yet (see
+    # app/services/seed.py). The defaults are FAKE, published in the README and for evaluation only:
+    # anyone who deploys this for real must set their own passwords. A blank value stops the app at startup.
+    demo_employee_email: str = Field(default="demo-employee@example.com", min_length=1)
+    demo_employee_password: str = Field(default="demo-employee-password", min_length=1)
+    demo_manager_email: str = Field(default="demo-manager@example.com", min_length=1)
+    demo_manager_password: str = Field(default="demo-manager-password", min_length=1)
+
 
 settings = Settings()
