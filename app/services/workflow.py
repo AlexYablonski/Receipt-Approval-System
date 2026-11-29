@@ -73,7 +73,7 @@ class Who(enum.StrEnum):
 
 class EventType(enum.StrEnum):
     # Plain text in audit_events.event_type (no CHECK constraint).
-    RECEIPT_UPLOADED = "RECEIPT_UPLOADED"  # written by the upload code (module 5), not a transition
+    RECEIPT_UPLOADED = "RECEIPT_UPLOADED"  # written by register_upload, not a transition
     EXTRACTION_STARTED = "EXTRACTION_STARTED"
     EXTRACTION_SUCCEEDED = "EXTRACTION_SUCCEEDED"
     EXTRACTION_FAILED = "EXTRACTION_FAILED"
@@ -222,6 +222,44 @@ def set_line_items(
         session.add(LineItem(receipt_id=receipt.id, amount_cents=amount_cents, category_id=category_id))
     session.flush()
     session.expire(receipt, ["line_items"])  # the loaded list is out of date now
+
+
+# --- the upload -------------------------------------------------------------
+
+
+def register_upload(
+    session: Session,
+    actor: User | None,
+    *,
+    original_filename: str,
+    generated_filename: str,
+    file_hash: str,
+) -> Receipt:
+    """Create a receipt in UPLOADED for a file that is already stored, plus its RECEIPT_UPLOADED event.
+    Only employees may upload. This is not a transition (there is no earlier status), so it does not use
+    transition(). Nothing is committed; the caller commits, then starts process_receipt."""
+    if actor is None or actor.role != Role.EMPLOYEE:
+        raise PermissionDenied("Only employees may upload receipts.")
+    receipt = Receipt(
+        owner_id=actor.id,
+        status=ReceiptStatus.UPLOADED,
+        generated_filename=generated_filename,
+        original_filename=original_filename,
+        file_hash=file_hash,
+    )
+    session.add(receipt)
+    session.flush()  # the audit event needs the receipt's id
+    session.add(
+        AuditEvent(
+            receipt_id=receipt.id,
+            actor_id=actor.id,
+            event_type=str(EventType.RECEIPT_UPLOADED),
+            from_status=None,
+            to_status=str(ReceiptStatus.UPLOADED),
+            detail={"original_filename": original_filename, "file_hash": file_hash},
+        )
+    )
+    return receipt
 
 
 # --- moves made by the employee ----------------------------------------------
