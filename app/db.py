@@ -1,6 +1,6 @@
 """Database engine and sessions."""
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 
 from sqlalchemy import Engine, create_engine, event
 from sqlalchemy.orm import Session, sessionmaker
@@ -35,3 +35,9 @@ def get_db() -> Iterator[Session]:
     """FastAPI dependency: one session per request. Background tasks open their own with SessionLocal()."""
     with SessionLocal() as session:
         yield session
+
+
+def get_session_factory() -> Callable[[], Session]:
+    """FastAPI dependency: how a router tells a background task which database to open its own session on.
+    Tests replace it, so the task uses the temporary test database and not data/app.db."""
+    return SessionLocal
