@@ -1,18 +1,16 @@
 """Upload tests: the workflow function register_upload, the upload endpoint and the endpoint that serves
 a stored file. The database is a fresh temporary one (conftest.py) and files go to pytest's temporary
-folder. Nobody can log in yet (module 6), so tests choose the user by replacing get_current_user."""
+folder. These tests are about uploads, not logging in, so they choose the user by replacing
+get_current_user (the real login is tested in test_auth.py)."""
 
 import hashlib
 import re
 
 import pytest
-from fastapi.testclient import TestClient
 from sqlalchemy import func, select
-from sqlalchemy.orm import sessionmaker
 
 from app.auth import get_current_user
 from app.config import settings
-from app.db import get_db, get_session_factory
 from app.main import app
 from app.models import AuditEvent, Receipt, ReceiptStatus as S, Role
 from app.services.workflow import PermissionDenied, register_upload
@@ -39,26 +37,6 @@ def other_employee(session):
 @pytest.fixture
 def manager(session):
     return make_user(session, email="manager@example.com", role=Role.MANAGER)
-
-
-@pytest.fixture
-def upload_dir(tmp_path, monkeypatch):
-    folder = tmp_path / "uploads"
-    monkeypatch.setattr(settings, "upload_dir", folder)
-    return folder
-
-
-@pytest.fixture
-def client(engine, session, upload_dir, monkeypatch):
-    """The app wired to the temporary database. Two overrides are needed:
-    get_db: the request uses the test session.
-    get_session_factory: the background task opens its OWN session, and without this it would use
-    data/app.db, where the new receipt does not exist."""
-    monkeypatch.setattr(settings, "mock_delay_seconds", 0)
-    app.dependency_overrides[get_db] = lambda: session
-    app.dependency_overrides[get_session_factory] = lambda: sessionmaker(bind=engine)
-    yield TestClient(app)
-    app.dependency_overrides.clear()
 
 
 @pytest.fixture

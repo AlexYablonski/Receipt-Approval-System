@@ -3,9 +3,12 @@ the real Alembic migrations."""
 
 import pytest
 from alembic import command
-from sqlalchemy.orm import Session
+from fastapi.testclient import TestClient
+from sqlalchemy.orm import Session, sessionmaker
 
-from app.db import create_db_engine
+from app.config import settings
+from app.db import create_db_engine, get_db, get_session_factory
+from app.main import app
 from tests.helpers import alembic_config
 
 
@@ -26,3 +29,25 @@ def engine(db_url):
 def session(engine):
     with Session(engine) as session:
         yield session
+
+
+@pytest.fixture
+def upload_dir(tmp_path, monkeypatch):
+    folder = tmp_path / "uploads"
+    monkeypatch.setattr(settings, "upload_dir", folder)
+    return folder
+
+
+@pytest.fixture
+def client(engine, session, upload_dir, monkeypatch):
+    """The app wired to the temporary database. Two overrides are needed:
+    get_db: the request uses the test session.
+    get_session_factory: the background task opens its OWN session, and without this it would use
+    data/app.db, where the new receipt does not exist.
+    The base URL is https because the login cookie is marked Secure, and the test client (like a
+    browser) only sends a Secure cookie back over https."""
+    monkeypatch.setattr(settings, "mock_delay_seconds", 0)
+    app.dependency_overrides[get_db] = lambda: session
+    app.dependency_overrides[get_session_factory] = lambda: sessionmaker(bind=engine)
+    yield TestClient(app, base_url="https://testserver")
+    app.dependency_overrides.clear()
