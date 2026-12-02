@@ -1,9 +1,12 @@
 """Receipt upload, and serving a stored receipt file back. Routers only check that the person is logged
-in; who may do what is decided in services/workflow.py (project rule 7 and module 4)."""
+in; who may do what is decided in services/workflow.py (project rule 7 and module 4).
+
+A browser that uploads from the form gets the upload page back with the problem; anything else (a script,
+the tests) gets the plain status code and a JSON message, as before."""
 
 from collections.abc import Callable
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, RedirectResponse
 from sqlalchemy.orm import Session
 
@@ -13,6 +16,7 @@ from app.db import get_db, get_session_factory
 from app.models import Receipt, Role, User
 from app.services import storage
 from app.services.workflow import PermissionDenied, process_receipt, register_upload
+from app.templating import render, wants_html
 
 router = APIRouter()
 
@@ -21,11 +25,14 @@ REJECTION_STATUS = {
     storage.EmptyFile: 400,
     storage.UnsupportedFileType: 415,
     storage.FileTooLarge: 413,
+    storage.UnreadablePdf: 422,
+    storage.MultiPagePdf: 422,
 }
 
 
 @router.post("/receipts")
 def upload_receipt(
+    request: Request,
     file: UploadFile,
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
@@ -36,7 +43,10 @@ def upload_receipt(
     try:
         stored = storage.save_upload(file.file, settings.upload_dir, settings.max_upload_bytes)
     except storage.UploadRejected as error:
-        raise HTTPException(status_code=REJECTION_STATUS[type(error)], detail=str(error)) from error
+        status_code = REJECTION_STATUS[type(error)]
+        if wants_html(request):
+            return render(request, user, "upload.html", db=db, status_code=status_code, nav="upload", error=str(error))
+        raise HTTPException(status_code=status_code, detail=str(error)) from error
 
     # 2. Create the row. The file is saved first, so a row never points at a missing file. If this step
     #    fails, the only damage is the stored file, so delete it.
@@ -61,8 +71,8 @@ def upload_receipt(
     background_tasks.add_task(process_receipt, receipt.id, session_factory=session_factory)
 
     # 303 See Other: the browser follows with a GET, so refreshing the page does not upload again.
-    # The receipt page itself is built in module 7.
-    return RedirectResponse(f"/receipts/{receipt.id}", status_code=303)
+    # It lands on My Receipts, where the new receipt is the top row and shows its status as it is extracted.
+    return RedirectResponse("/", status_code=303)
 
 
 @router.get("/receipts/{receipt_id}/file")

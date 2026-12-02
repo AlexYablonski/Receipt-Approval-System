@@ -1,6 +1,9 @@
 """Plain helper functions shared by the test files. The fixtures that use them are in conftest.py."""
 
+import io
 from pathlib import Path
+
+import pypdfium2 as pdfium
 
 from alembic.config import Config
 
@@ -14,6 +17,18 @@ def alembic_config(db_url: str) -> Config:
     config.set_main_option("script_location", str(ROOT / "alembic"))
     config.set_main_option("sqlalchemy.url", db_url)
     return config
+
+
+def make_pdf(pages: int = 1, size: tuple[int, int] = (595, 842)) -> bytes:
+    """A real, valid PDF of blank pages (size in points; the default is A4). Fake "%PDF-" bytes no longer
+    get through the upload, because a PDF is converted to an image when it is saved."""
+    document = pdfium.PdfDocument.new()
+    for _ in range(pages):
+        document.new_page(*size)
+    buffer = io.BytesIO()
+    document.save(buffer)
+    document.close()
+    return buffer.getvalue()
 
 
 def make_user(session, email="emp@example.com", role=Role.EMPLOYEE):

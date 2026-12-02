@@ -7,20 +7,27 @@ import re
 
 import pytest
 
+from PIL import Image
+
 from app.services.storage import (
     CHUNK_SIZE,
+    MAX_RENDER_SIDE_PX,
     EmptyFile,
     FileTooLarge,
+    MultiPagePdf,
+    UnreadablePdf,
     UnsupportedFileType,
     clean_filename,
     delete_stored_file,
     save_upload,
 )
+from tests.helpers import make_pdf
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"fake image bytes"
-PDF = b"%PDF-1.7\nfake pdf bytes"
+PDF = make_pdf()
 JPEG = b"\xff\xd8\xff\xe0" + b"fake jpeg bytes"
-LARGE_PDF = b"%PDF-1.7\n" + bytes(range(256)) * 1000  # about 256 KB, several chunks
+LARGE_PNG = b"\x89PNG\r\n\x1a\n" + bytes(range(256)) * 1000  # about 256 KB, several chunks
+LARGE_PDF = b"%PDF-1.7\n" + bytes(range(256)) * 1000  # never converted: refused for its size while streaming
 
 
 def names_in(folder):
@@ -41,7 +48,7 @@ class BrokenSource(io.BytesIO):
         return super().read(size)
 
 
-@pytest.mark.parametrize("content, extension", [(PNG, ".png"), (PDF, ".pdf"), (JPEG, ".jpg")])
+@pytest.mark.parametrize("content, extension", [(PNG, ".png"), (JPEG, ".jpg")])
 def test_supported_types_are_stored_under_a_generated_name(tmp_path, content, extension):
     stored = save_upload(io.BytesIO(content), tmp_path, max_bytes=1000)
 
@@ -53,12 +60,12 @@ def test_supported_types_are_stored_under_a_generated_name(tmp_path, content, ex
 
 
 def test_a_file_larger_than_one_chunk_is_stored_and_hashed_intact(tmp_path):
-    assert len(LARGE_PDF) > 3 * CHUNK_SIZE
-    stored = save_upload(io.BytesIO(LARGE_PDF), tmp_path, max_bytes=len(LARGE_PDF))
+    assert len(LARGE_PNG) > 3 * CHUNK_SIZE
+    stored = save_upload(io.BytesIO(LARGE_PNG), tmp_path, max_bytes=len(LARGE_PNG))
 
-    assert (tmp_path / stored.generated_filename).read_bytes() == LARGE_PDF
-    assert stored.file_hash == hashlib.sha256(LARGE_PDF).hexdigest()
-    assert stored.size_bytes == len(LARGE_PDF)
+    assert (tmp_path / stored.generated_filename).read_bytes() == LARGE_PNG
+    assert stored.file_hash == hashlib.sha256(LARGE_PNG).hexdigest()
+    assert stored.size_bytes == len(LARGE_PNG)
 
 
 def test_the_same_bytes_uploaded_twice_get_different_names(tmp_path):
@@ -162,3 +169,74 @@ def test_delete_stored_file_removes_it_and_ignores_a_missing_one(tmp_path):
     delete_stored_file(tmp_path, stored.generated_filename)  # already gone: no error
 
     assert names_in(tmp_path) == []
+
+
+# --- PDFs are converted to a PNG (module 7) ---------------------------------------
+
+
+def test_a_pdf_is_stored_as_a_png_and_the_pdf_is_not_kept(tmp_path):
+    stored = save_upload(io.BytesIO(PDF), tmp_path, max_bytes=len(PDF))
+
+    assert re.fullmatch(r"[0-9a-f]{32}\.png", stored.generated_filename)
+    assert names_in(tmp_path) == [stored.generated_filename]  # no .pdf and no temporary file left behind
+    with Image.open(tmp_path / stored.generated_filename) as image:
+        assert image.format == "PNG"
+        assert image.size == (1653, 2339)  # A4 (8.27 by 11.69 inches) at 200 dpi, rounded down
+    # The hash and size describe what was uploaded (the PDF), so the same PDF is still seen as a duplicate.
+    assert stored.file_hash == hashlib.sha256(PDF).hexdigest()
+    assert stored.size_bytes == len(PDF)
+
+
+def test_a_huge_page_is_scaled_down_to_the_pixel_cap(tmp_path):
+    huge = make_pdf(size=(5000, 3000))  # a poster-sized page, 69 by 42 inches
+
+    stored = save_upload(io.BytesIO(huge), tmp_path, max_bytes=len(huge))
+
+    with Image.open(tmp_path / stored.generated_filename) as image:
+        assert max(image.size) == MAX_RENDER_SIDE_PX
+        assert image.size[0] > image.size[1]  # the shape is kept
+
+
+@pytest.mark.parametrize("pages", [2, 3])
+def test_a_multi_page_pdf_is_refused_with_advice_and_leaves_nothing(tmp_path, pages):
+    content = make_pdf(pages=pages)
+
+    with pytest.raises(MultiPagePdf) as error:
+        save_upload(io.BytesIO(content), tmp_path, max_bytes=len(content))
+
+    assert f"{pages} pages" in str(error.value)
+    assert "Print" in str(error.value) and "Save as PDF" in str(error.value)
+    assert names_in(tmp_path) == []
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        b"%PDF-1.7\nfake pdf bytes",  # the right start, nothing behind it
+        PDF[:100],  # a PDF cut off in the middle
+    ],
+)
+def test_a_damaged_pdf_is_refused_and_leaves_nothing(tmp_path, content):
+    with pytest.raises(UnreadablePdf):
+        save_upload(io.BytesIO(content), tmp_path, max_bytes=1_000_000)
+
+    assert names_in(tmp_path) == []
+
+
+def test_a_pdf_over_the_size_limit_is_refused_before_it_is_converted(tmp_path):
+    with pytest.raises(FileTooLarge):
+        save_upload(io.BytesIO(PDF), tmp_path, max_bytes=len(PDF) - 1)
+
+    assert names_in(tmp_path) == []
+
+
+def test_a_failure_after_the_pdf_was_converted_leaves_no_file_behind(tmp_path, monkeypatch):
+    def fail(source, destination):
+        raise OSError("disk full")
+
+    monkeypatch.setattr("app.services.storage.os.replace", fail)
+
+    with pytest.raises(OSError):
+        save_upload(io.BytesIO(PDF), tmp_path, max_bytes=10_000_000)
+
+    assert names_in(tmp_path) == []  # neither the PDF's temporary copy nor the converted PNG

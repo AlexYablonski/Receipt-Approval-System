@@ -16,6 +16,10 @@ itsdangerous==2.2.0
 SQLAlchemy==2.0.58
 alembic==1.20.1
 
+# PDF receipts are converted to a PNG at upload (pypdfium2 renders the page, Pillow saves it)
+pypdfium2==5.15.2
+Pillow==13.0.0
+
 # Testing (TestClient needs httpx)
 pytest==9.2.0
 httpx==0.28.1

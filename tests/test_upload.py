@@ -9,42 +9,18 @@ import re
 import pytest
 from sqlalchemy import func, select
 
-from app.auth import get_current_user
 from app.config import settings
-from app.main import app
-from app.models import AuditEvent, Receipt, ReceiptStatus as S, Role
+from app.models import AuditEvent, Receipt, ReceiptStatus as S
 from app.services.workflow import PermissionDenied, register_upload
-from tests.helpers import make_user
+from tests.helpers import make_pdf
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"fake image bytes"
-PDF = b"%PDF-1.7\nfake pdf bytes"
+PDF = make_pdf()
+PNG_HEADER = b"\x89PNG\r\n\x1a\n"
 JPEG = b"\xff\xd8\xff\xe0" + b"fake jpeg bytes"
 
 
 # --- fixtures and helpers -----------------------------------------------------
-
-
-@pytest.fixture
-def employee(session):
-    return make_user(session, email="employee@example.com")
-
-
-@pytest.fixture
-def other_employee(session):
-    return make_user(session, email="other@example.com")
-
-
-@pytest.fixture
-def manager(session):
-    return make_user(session, email="manager@example.com", role=Role.MANAGER)
-
-
-@pytest.fixture
-def act_as(client):
-    def choose(user):
-        app.dependency_overrides[get_current_user] = lambda: user
-
-    return choose
 
 
 @pytest.fixture
@@ -122,7 +98,7 @@ def test_an_upload_is_stored_saved_in_the_database_and_extracted(act_as, upload,
 
     assert response.status_code == 303
     receipt = session.scalars(select(Receipt)).one()
-    assert response.headers["location"] == f"/receipts/{receipt.id}"
+    assert response.headers["location"] == "/"
     assert re.fullmatch(r"[0-9a-f]{32}\.png", receipt.generated_filename)
     assert stored_files(upload_dir) == [upload_dir / receipt.generated_filename]
     assert (upload_dir / receipt.generated_filename).read_bytes() == PNG
@@ -139,9 +115,9 @@ def test_an_upload_is_stored_saved_in_the_database_and_extracted(act_as, upload,
     "content, claimed_name, claimed_type, extension",
     [
         (PNG, "a.png", "image/png", ".png"),
-        (PDF, "a.pdf", "application/pdf", ".pdf"),
+        (PDF, "a.pdf", "application/pdf", ".png"),  # a PDF is stored as the PNG it was converted to
         (JPEG, "a.jpeg", "image/jpeg", ".jpg"),
-        (PDF, "photo.png", "image/png", ".pdf"),  # the file's content decides, not the name or header
+        (PDF, "photo.png", "image/png", ".png"),  # the file's content decides, not the name or header
         (PNG, "x", "application/octet-stream", ".png"),
     ],
 )
@@ -249,7 +225,7 @@ def test_if_the_commit_fails_the_stored_file_is_deleted(act_as, upload, session,
 
 @pytest.mark.parametrize(
     "content, filename, media_type",
-    [(PNG, "a.png", "image/png"), (PDF, "a.pdf", "application/pdf"), (JPEG, "a.jpg", "image/jpeg")],
+    [(PNG, "a.png", "image/png"), (JPEG, "a.jpg", "image/jpeg")],
 )
 def test_the_owner_can_fetch_their_file(act_as, upload, client, session, employee, content, filename, media_type):
     act_as(employee)
@@ -305,3 +281,61 @@ def test_a_receipt_whose_file_is_missing_from_disk_is_404(act_as, upload, client
 
 def test_fetching_a_file_without_logging_in_is_refused(client):
     assert client.get("/receipts/1/file").status_code == 401
+
+
+# --- PDFs (module 7): converted to a PNG at upload ------------------------------------
+
+
+def test_an_uploaded_pdf_is_stored_and_served_as_an_image(act_as, upload, client, session, employee, upload_dir):
+    act_as(employee)
+
+    response = upload(PDF, "lunch.pdf", "application/pdf")
+
+    assert response.status_code == 303
+    receipt = session.scalars(select(Receipt)).one()
+    assert receipt.generated_filename.endswith(".png")
+    assert receipt.original_filename == "lunch.pdf"  # what the person uploaded is still what they see
+    assert receipt.file_hash == hashlib.sha256(PDF).hexdigest()
+    assert receipt.status == S.REVIEW  # the extractor was given the image
+    assert [path.suffix for path in stored_files(upload_dir)] == [".png"]
+    served = client.get(f"/receipts/{receipt.id}/file")
+    assert served.headers["content-type"] == "image/png"
+    assert served.content.startswith(PNG_HEADER)
+
+
+@pytest.mark.parametrize("content, text", [(make_pdf(pages=2), "2 pages"), (b"%PDF-1.4 not really", "could not be read")])
+def test_a_multi_page_or_damaged_pdf_is_refused_with_422(act_as, upload, session, employee, upload_dir, content, text):
+    act_as(employee)
+
+    response = upload(content, "x.pdf", "application/pdf")
+
+    assert response.status_code == 422
+    assert text in response.json()["detail"]
+    assert stored_files(upload_dir) == []
+    assert count(session, Receipt) == 0
+
+
+def test_a_browser_gets_the_upload_page_back_with_the_problem(act_as, client, session, employee, upload_dir):
+    act_as(employee)
+
+    response = client.post(
+        "/receipts",
+        files={"file": ("notes.txt", b"just text", "text/plain")},
+        headers={"accept": "text/html"},
+        follow_redirects=False,
+    )
+
+    assert response.status_code == 415
+    assert "text/html" in response.headers["content-type"]
+    assert "Only JPEG, PNG and PDF files are accepted." in response.text
+    assert 'enctype="multipart/form-data"' in response.text
+    assert count(session, Receipt) == 0
+
+
+def test_a_script_still_gets_json_for_the_same_problem(act_as, client, employee):
+    act_as(employee)
+
+    response = client.post("/receipts", files={"file": ("notes.txt", b"just text", "text/plain")})
+
+    assert response.status_code == 415
+    assert response.json() == {"detail": "Only JPEG, PNG and PDF files are accepted."}
