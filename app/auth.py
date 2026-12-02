@@ -12,7 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.db import get_db
-from app.models import User
+from app.models import Role, User
 from app.services.passwords import hash_password, verify_password
 
 SESSION_USER_KEY = "user_id"
@@ -39,6 +39,16 @@ def get_current_user(request: Request, db: Session = Depends(get_db)) -> User:
     user = db.get(User, user_id) if isinstance(user_id, int) else None
     if user is None:
         raise HTTPException(status_code=401, detail="Not logged in.")
+    return user
+
+
+def require_manager(user: User = Depends(get_current_user)) -> User:
+    """Guard for the manager pages: attached once to the whole manager router, so no manager route can forget it.
+    Anyone else gets 404, as for someone else's receipt, so a manager URL looks like a page that does not exist.
+    This protects what the manager pages SHOW (every employee's receipts); who may approve or reject is still
+    decided in services/workflow.py as well, so a mistake here would not let an employee make a decision."""
+    if user.role != Role.MANAGER:
+        raise HTTPException(status_code=404, detail="Page not found.")
     return user
 
 
