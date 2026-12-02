@@ -15,7 +15,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from starlette.datastructures import QueryParams
 
-from app.models import Receipt, ReceiptStatus
+from app.models import Receipt, ReceiptStatus, User
 from app.services.money import parse_money
 
 PAGE_SIZE = 50
@@ -41,6 +41,12 @@ COLUMNS = [
     ("description", "Description"),
     ("status", "Status"),
 ]
+
+# The manager's table (module 8): it replaces Description with the employee's name, and lists every employee's
+# receipts that have been submitted (waiting for a decision) or decided. Drafts are the employee's own work.
+MANAGER_VISIBLE = (ReceiptStatus.SUBMITTED, ReceiptStatus.APPROVED, ReceiptStatus.REJECTED)
+MANAGER_SORT_COLUMNS = {**{key: column for key, column in SORT_COLUMNS.items() if key != "description"}, "employee": User.name}
+MANAGER_COLUMNS = [("employee", "Employee") if key == "description" else (key, label) for key, label in COLUMNS]
 DEFAULT_SORT = "uploaded"
 DEFAULT_DIRECTION = "desc"
 
@@ -66,6 +72,7 @@ class ReceiptFilters:
     direction: str
     page: int
     problems: list[str]
+    employee: str = ""  # the manager's table only: the employee's name contains this
 
     def date_value(self, name: str) -> date | None:
         return date.fromisoformat(self.text[name]) if self.text.get(name) else None
@@ -79,6 +86,7 @@ class ReceiptFilters:
         values: dict[str, object] = {
             "status": [status.value for status in self.statuses],
             "merchant": self.merchant,
+            "employee": self.employee,
             **self.text,
             "sort": self.sort if self.sort != DEFAULT_SORT else None,
             "dir": self.direction if self.direction != DEFAULT_DIRECTION else None,
@@ -96,7 +104,8 @@ class ReceiptFilters:
         return urlencode(pairs)
 
 
-def parse_filters(params: QueryParams | Mapping[str, str]) -> ReceiptFilters:
+def parse_filters(params: QueryParams | Mapping[str, str], sort_columns=SORT_COLUMNS) -> ReceiptFilters:
+    """`sort_columns` is the list of columns a "sort" value may pick from (the manager's table has its own)."""
     getlist = params.getlist if hasattr(params, "getlist") else lambda key: [params[key]] if key in params else []
     problems: list[str] = []
 
@@ -134,7 +143,7 @@ def parse_filters(params: QueryParams | Mapping[str, str]) -> ReceiptFilters:
         text[name] = raw
 
     sort = params.get("sort") or DEFAULT_SORT
-    if sort not in SORT_COLUMNS:
+    if sort not in sort_columns:
         sort = DEFAULT_SORT
     direction = params.get("dir") or DEFAULT_DIRECTION
     if direction not in ("asc", "desc"):
@@ -147,6 +156,7 @@ def parse_filters(params: QueryParams | Mapping[str, str]) -> ReceiptFilters:
     return ReceiptFilters(
         statuses=statuses,
         merchant=(params.get("merchant") or "").strip(),
+        employee=(params.get("employee") or "").strip(),
         text=text,
         sort=sort,
         direction=direction,
@@ -166,7 +176,22 @@ class ReceiptPage:
 
 
 def query_receipts(db: Session, owner_id: int, filters: ReceiptFilters) -> ReceiptPage:
-    statement = select(Receipt).where(Receipt.owner_id == owner_id)
+    """One employee's own receipts."""
+    return _run(db, select(Receipt).where(Receipt.owner_id == owner_id), filters, SORT_COLUMNS)
+
+
+def query_manager_receipts(db: Session, filters: ReceiptFilters) -> ReceiptPage:
+    """Every employee's submitted or decided receipts, for the manager. The status limit is part of the query
+    itself, so a status typed into the URL can only narrow it, never widen it to drafts."""
+    statement = select(Receipt).join(User, Receipt.owner_id == User.id).where(Receipt.status.in_(MANAGER_VISIBLE))
+    if filters.employee:
+        # Here and not in _run: only this query joins the users table. autoescape, as for the merchant search.
+        statement = statement.where(User.name.icontains(filters.employee, autoescape=True))
+    return _run(db, statement, filters, MANAGER_SORT_COLUMNS)
+
+
+def _run(db: Session, statement, filters: ReceiptFilters, sort_columns) -> ReceiptPage:
+    """Apply the filters to a statement that already says whose receipts these are, then sort and cut one page."""
     if filters.statuses:
         statement = statement.where(Receipt.status.in_(filters.statuses))
     if filters.merchant:
@@ -189,7 +214,7 @@ def query_receipts(db: Session, owner_id: int, filters: ReceiptFilters) -> Recei
     pages = max(1, math.ceil(total / PAGE_SIZE))
     page = min(filters.page, pages)
 
-    column = SORT_COLUMNS[filters.sort]
+    column = sort_columns[filters.sort]
     direction = column.desc() if filters.direction == "desc" else column.asc()
     # Rows with no value yet (still being extracted) come first in either direction; the id keeps the
     # order stable between pages when values are equal.
