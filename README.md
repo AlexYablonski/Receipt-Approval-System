@@ -2,7 +2,7 @@
 
 A lightweight web app where employees upload receipts, AI extracts the data, the employee reviews and submits, and a manager approves or rejects.
 
-> Work in progress. So far: the project scaffolding, the database schema (tables and migrations), the receipt extractor interface with a mock extractor, the status workflow, receipt upload and storage, and login with demo users.
+> Work in progress. So far: scaffolding, the database schema, the extractor interface with a mock extractor, the status workflow, receipt upload and storage, login with demo users, and the employee pages. The manager pages come next.
 
 ## Requirements
 
@@ -17,7 +17,7 @@ docker compose up --build
 
 Open http://localhost:8000 in **Chrome or Firefox** and log in with a demo account (see [Login and users](#login-and-users); Safari cannot keep the login over plain `http://`). Health check: http://localhost:8000/health
 
-The database is created and brought up to date automatically each time the container starts (`alembic upgrade head`). It is stored in `./data/app.db` on your machine, so it survives restarts.
+The database is created and brought up to date each time the container starts (`alembic upgrade head`). It is stored in `./data/app.db`, so it survives restarts.
 
 ## Run without Docker
 
@@ -37,7 +37,7 @@ Settings come from environment variables. For local use, copy `.env.example` to 
 | --- | --- | --- |
 | `EXTRACTOR` | `mock`, `ollama` | `mock` |
 | `DATABASE_URL` | a SQLAlchemy database URL (SQLite) | `sqlite:///data/app.db` |
-| `MOCK_DELAY_SECONDS` | seconds the mock extractor waits, 0 or more (only used when `EXTRACTOR=mock`) | `2` |
+| `MOCK_DELAY_SECONDS` | seconds the mock extractor waits, 0 or more (only used when `EXTRACTOR=mock`) | `4` |
 | `MOCK_FAIL` | `true` makes every mock extraction fail (only used when `EXTRACTOR=mock`) | `false` |
 | `UPLOAD_DIR` | folder where uploaded receipt files are stored | `data/uploads` |
 | `MAX_UPLOAD_BYTES` | largest receipt file accepted, in bytes (1 or more) | `10485760` (10 MB) |
@@ -45,34 +45,29 @@ Settings come from environment variables. For local use, copy `.env.example` to 
 | `DEMO_EMPLOYEE_EMAIL`, `DEMO_EMPLOYEE_PASSWORD` | the demo employee account (see [Login and users](#login-and-users)) | `demo-employee@example.com`, `demo-employee-password` |
 | `DEMO_MANAGER_EMAIL`, `DEMO_MANAGER_PASSWORD` | the demo manager account | `demo-manager@example.com`, `demo-manager-password` |
 
-An invalid `EXTRACTOR` value, a negative `MOCK_DELAY_SECONDS`, a `MAX_UPLOAD_BYTES` or `SESSION_MAX_AGE_SECONDS` below 1, or a blank `DEMO_*` value stops the app at startup with an error. A relative SQLite path in `DATABASE_URL`, and a relative `UPLOAD_DIR`, are relative to where the app starts (the repo root without Docker, `/app` in Docker). There is deliberately no setting for the key that signs the login cookie (see [Login and users](#login-and-users)).
+An invalid `EXTRACTOR`, a negative `MOCK_DELAY_SECONDS`, a `MAX_UPLOAD_BYTES` or `SESSION_MAX_AGE_SECONDS` below 1, or a blank `DEMO_*` value stops the app at startup. Relative paths (`DATABASE_URL`, `UPLOAD_DIR`) are relative to where the app starts. There is deliberately no setting for the login cookie's signing key (see [Login and users](#login-and-users)).
 
 ## Database
 
-SQLite, accessed with SQLAlchemy 2.0. The schema is managed with Alembic migrations (`alembic/versions/`) and applied with `alembic upgrade head`. Docker runs this on every container start; without Docker, run it yourself (see above).
+SQLite, accessed with SQLAlchemy 2.0. The schema is managed with Alembic migrations (`alembic/versions/`) and applied with `alembic upgrade head`. Docker runs this on every container start; without Docker, run it yourself.
 
-Tables: `users`, `categories` (the company's cost categories; the first migration inserts a placeholder starting list: Meals, Travel, Lodging, Office supplies, Other), `receipts`, `line_items`, `reviews` (one row per manager decision, so earlier rejection comments are never overwritten) and `audit_events`.
+Tables: `users`, `categories` (the company's cost categories; the first migration inserts a placeholder list: Meals, Travel, Lodging, Office supplies, Other), `receipts`, `line_items`, `reviews` (one row per manager decision, so earlier rejection comments are kept) and `audit_events`.
 
-Design notes and limitations:
-
-- **`FAILED` status.** It is an additional status beyond Uploaded, Processing, Review, Submitted, Approved and Rejected. A receipt whose extraction fails moves to `FAILED`, keeps its uploaded file and can be retried, instead of being stuck in Processing.
-- **Money is stored as integer cents.** This assumes currencies with two decimal places. Currencies with none (JPY) or three (KWD) are not handled correctly.
+- **`FAILED` status.** An extra status beyond Uploaded, Processing, Review, Submitted, Approved and Rejected. A receipt whose extraction fails keeps its file and can be retried instead of being stuck in Processing.
+- **Money is stored as integer cents.** This assumes two-decimal currencies; JPY (none) and KWD (three) are not handled correctly.
 
 ## Receipt extraction
 
-Extractors read an uploaded file and return the receipt's data. They all follow one interface (`app/services/extractors/base.py`): `extract(file_path, categories)`, where `categories` is the company's list of category names. The result holds the merchant, purchase date, total, currency, tax, the line items (an amount and a guessed category each) and a confidence score per field. An extractor never touches the database, and raises `ExtractionError` if it cannot read the receipt. The `EXTRACTOR` setting picks which one runs (`get_extractor()` in `app/services/extractors/__init__.py`).
+Extractors read an uploaded file and return its data through one interface (`app/services/extractors/base.py`): `extract(file_path, categories)`. The result holds the merchant, date, total, currency, tax, line items (amount and guessed category) and per-field confidence. They never touch the database and raise `ExtractionError` on failure.
 
-- **Mock (default).** It does not read the receipt. It invents a plausible one from the file's SHA-256 hash, so the same file always gives the same result, and it waits `MOCK_DELAY_SECONDS` to imitate a slow AI call. Setting `MOCK_FAIL=true` makes every extraction fail, to test the failed state and retry.
-- **Ollama.** Planned, for live extraction with a local model. The `EXTRACTOR` setting accepts `ollama`, but the extractor is not built yet.
-
-Design notes and limitations:
-
-- **Totals.** The extractor contract assumes every receipt has at least one line item and that the line items plus tax equal the total. The mock always satisfies this. Real receipts can break it (see Future improvements).
-- **Confidence scores** are a dictionary of scores from 0 to 1 (one per field, plus one entry per line item), meant to be stored as-is in the `receipts.confidence` JSON column.
+- **Mock (default).** It does not read the receipt; it invents one from the file's SHA-256, so the same file always gives the same result, and waits `MOCK_DELAY_SECONDS` to imitate a slow AI call. `MOCK_FAIL=true` makes every extraction fail.
+- **Ollama.** Planned, for live extraction with a local model. `EXTRACTOR=ollama` is accepted but not built yet.
+- **Totals.** The contract assumes at least one line item and that line items plus tax equal the total. The mock always satisfies this; real receipts can break it (see Future improvements).
+- **Confidence scores** are a dictionary of 0 to 1 scores (per field, plus one per line item), stored as-is in `receipts.confidence`.
 
 ## Status workflow
 
-All status changes go through `app/services/workflow.py`, which checks that the move is allowed, checks that the person making it is allowed to, and writes an audit event. Nothing else sets `receipts.status`.
+All status changes go through `app/services/workflow.py`, which checks that the move is allowed, that the person making it may, and writes an audit event. Nothing else sets `receipts.status`.
 
 | Move | Made by | Function |
 | --- | --- | --- |
@@ -86,65 +81,82 @@ All status changes go through `app/services/workflow.py`, which checks that the 
 | Submitted -> Rejected | a manager | `reject` |
 | Rejected -> Review (edit and resubmit) | the owner | `reopen` |
 
-Any other move is refused. Fields and line items can only be edited in Review, by the owner (`update_receipt`, `set_line_items`).
+Any other move is refused. Fields and line items can only be edited in Review, by the owner.
 
-Design notes and limitations:
-
-- **Submit rules.** A receipt can be submitted when it has a merchant, a purchase date (not in the future), a total above zero and a currency; at least one line item; an amount above zero and a category on every line item; and a tax that is not negative, if present. Every problem is reported at once.
-- **Totals mismatch.** If the line items plus tax differ from the total, the receipt can still be submitted. The difference is recorded in the audit event so the manager can see it (see Future improvements).
-- **Text fields.** Spaces, tabs and newlines at the ends of text are trimmed before saving, and a blank value counts as missing. The currency is stored in capitals and must be three letters. A rejection needs a comment. The database check on the rejection comment is only a backstop: it catches empty and spaces-only comments, and the workflow catches the rest.
-- **Errors.** The workflow raises `InvalidTransition`, `PermissionDenied` or `ValidationFailed` (all subclasses of `WorkflowError`) before it writes anything, so a refused action changes nothing.
-- **Commits.** Workflow functions add rows but do not commit. The caller commits once, so a status change, its audit event and any review row succeed or fail together. `process_receipt` runs after the response has been sent, as a background task, so it opens its own database session and commits itself.
-- **Failed extraction.** If the extractor raises `ExtractionError`, its message becomes the receipt's `failure_reason`. Any other error stores a generic reason and logs the details, so a receipt is not left in Processing.
+- **Submit rules.** Needs a merchant, a purchase date (not in the future), a total above zero, a currency, and at least one line item, each with an amount above zero and a category. Tax, if present, is not negative. All problems are reported at once.
+- **Totals mismatch.** If line items plus tax differ from the total, the receipt can still be submitted; the difference goes in the audit event for the manager.
+- **Text fields.** Ends of text are trimmed and a blank value counts as missing. The currency is stored in capitals and must be three letters. A rejection needs a comment; the database check is only a backstop.
+- **Errors.** `InvalidTransition`, `PermissionDenied` and `ValidationFailed` (all `WorkflowError`) are raised before anything is written, so a refused action changes nothing.
+- **Commits.** Workflow functions add rows and the caller commits once, so a status change and its audit event succeed or fail together. `process_receipt` runs as a background task with its own session.
+- **Failed extraction.** An `ExtractionError` message becomes `failure_reason`; any other error stores a generic reason and logs the details, so a receipt is never left in Processing.
 
 ## Receipt upload and storage
 
-`POST /receipts` takes one file (form field `file`) from a logged-in employee, stores it, creates the receipt in `UPLOADED` with a `RECEIPT_UPLOADED` audit event, starts the extraction in the background and answers `303 See Other` with `Location: /receipts/{id}`. `GET /receipts/{id}/file` returns the stored file to the receipt's owner or to any manager. The code is split in three: `app/routers/receipts.py` handles the requests, `app/services/storage.py` checks, hashes and saves the bytes, and `register_upload` in `app/services/workflow.py` creates the row and the audit event.
+`POST /receipts` takes one file (form field `file`) from a logged-in employee, stores it, creates the receipt as `UPLOADED` with an audit event, starts extraction in the background and answers `303` to `/`. `GET /receipts/{id}/file` returns the file to its owner or any manager. Code: `routers/receipts.py`, `services/storage.py`, and `register_upload` in the workflow.
 
-- **Accepted files.** JPEG, PNG and PDF, up to `MAX_UPLOAD_BYTES`. The type is decided from the first bytes of the file. The browser's `Content-Type` and the file name are supplied by the user, so they are ignored. A refused file gets 415 (wrong type), 413 (too large) or 400 (empty), and nothing is stored.
-- **Storage.** Files go to `UPLOAD_DIR` under a random name (`<32 hex characters>.<jpg|png|pdf>`); the extension comes from the detected type. The name the user's browser sent is kept in `receipts.original_filename` for display only, after dropping any folder part and non-printable characters. Each save creates the upload folder if it is missing, so deleting it by hand does no harm.
-- **Order of steps.** The file is streamed to a temporary name while its SHA-256 is computed, then renamed to its final name (an atomic step: the file appears whole or not at all). Only then is the database row created and committed, and the extraction starts after the response. So a row never points at a missing file. If the row cannot be saved, the stored file is deleted again.
-- **Who may upload.** Employees only. A manager gets 403 (see Future improvements). Only owners and managers can fetch a file; anyone else gets the same 404 as for a receipt that does not exist.
+- **Accepted files.** JPEG, PNG and single-page PDF, up to `MAX_UPLOAD_BYTES`, judged by the file's first bytes, not the browser's `Content-Type` or file name. Refusals: 415 wrong type, 413 too large, 400 empty. Nothing is stored on refusal.
+- **Storage.** Files go to `UPLOAD_DIR` under a random name (`<32 hex characters>.<jpg|png>`). The user's file name is kept in `receipts.original_filename` for display only, cleaned of folder parts and non-printable characters.
+- **Order of steps.** The file is streamed to a temporary name while its SHA-256 is computed, then renamed atomically; only then is the row created and committed. A row never points at a missing file, and if the row cannot be saved the file is deleted.
+- **Who may upload.** Employees only; a manager gets 403. Only owners and managers can fetch a file; anyone else gets the same 404 as for a missing receipt.
 
 Design notes and limitations:
 
-- **No upload form yet.** The employee UI module builds it. Until then a receipt can be uploaded by logging in and posting the file with a tool such as curl, and the tests cover the endpoint (most of them pick the user by replacing `get_current_user`; `tests/test_auth.py` uses the real login).
-- **No receipt page yet.** The 303 redirect points at `/receipts/{id}`, which the employee UI module will build. Until then that address answers 404.
-- **Type check.** Only the start of the file is checked, so a damaged or hand-made file with a valid start is stored; the extractor then fails and the receipt moves to `FAILED`. A PDF must start with `%PDF-` exactly. HEIC (iPhone) and WebP images are not accepted.
-- **Size limit.** The web framework receives the whole upload into a temporary file before this code runs, so `MAX_UPLOAD_BYTES` protects the stored files and the extractor, not the server's bandwidth or temporary disk space. Limiting that needs a reverse proxy (for example nginx's `client_max_body_size`) in front of the app.
-- **PDFs and the extractor.** The mock extractor accepts any file. Ollama's vision models read images, not PDFs, so the live extractor module has to convert PDF pages to images.
-- **A crash between the commit and the background task** (for example a server restart) leaves the receipt in `UPLOADED`. The stale-state sweeper in Future improvements covers it.
-- **Errors** are plain HTTP status codes with a short JSON message. The employee UI module will show them in the page.
+- **PDF conversion.** The first page of a PDF is drawn as a PNG (200 dpi, longest side capped at 4000 px) with `pypdfium2` and Pillow, and the PDF is discarded. The original name and the SHA-256 of the uploaded bytes are kept, so duplicate detection works on what was sent.
+- **PDFs that are refused.** Multi-page, damaged or password-protected PDFs get 422; for multi-page ones the message suggests printing one page to PDF from the browser. Every later step then handles images only.
+- **Upload form.** The page at `/receipts/new` posts here. A browser that is refused gets that page back with the reason; a script gets the JSON error.
+- **Type check.** Only the start of the file is checked, so a damaged file with a valid start is stored and later moves to `FAILED`. A PDF must start with `%PDF-` exactly. HEIC and WebP are not accepted.
+- **Size limit.** The framework receives the whole upload before this code runs, so `MAX_UPLOAD_BYTES` protects stored files and the extractor, not bandwidth or temporary disk. That needs a reverse proxy (for example nginx).
+- **Parsing untrusted PDFs.** PDFium (Chrome's PDF library) parses them inside the app process. Keeping it updated is the mitigation; a separate low-privilege process would be the next step.
+- **A crash between the commit and the background task** leaves the receipt in `UPLOADED` (see the stale-state sweeper in Future improvements).
+- **Errors** are HTTP status codes with a short JSON message for scripts; browsers get a page (see Employee pages).
+
+## Employee pages
+
+Employees work in **My Receipts** (`/`): a table of their receipts on the left and, once one is selected, its image and its form. The sidebar shows who is logged in, My Receipts, Upload New Receipt, Needs attention (a count of `FAILED`, `REVIEW` and `REJECTED` receipts, opening the filtered table), Log out and a Light/Dark button. A manager sees a placeholder until module 8.
+
+- **The table.** Columns: upload time (UTC), merchant, purchase date, total, currency, tax, description, status (coloured text) and an action button. Clicking anywhere on a row opens that receipt. Rows being extracted show a spinner and refresh themselves every 2 seconds, with no page reload.
+- **Filters and sorting.** Above the table, in column order: upload date range, merchant, purchase date range, total range and a status drop-down of check boxes, with Apply and Clear. Click a column name to sort; rows with no value come first in either direction. 50 rows per page. Totals compare across currencies as plain numbers.
+- **Links.** Filters, sort, page and the selected receipt live in the address, so back and bookmarks work. Sorting, filtering and paging keep the open receipt open.
+- **The pane.** `/receipts/{id}` shows the stored image and the form. "Close Preview" or a click on the bare page background closes it; unsaved edits are dropped without a warning. The form is editable only in `REVIEW`; in other statuses the values are greyed out.
+- **Form fields.** Merchant, purchase date, total, currency, tax, description and line items (amount and category). Money is typed as `12.34` (up to 12 digits, 2 decimals, no symbols). Categories use a type-ahead list; Tab fills the first match, and a category cheat sheet sits beside the form.
+- **Messages.** Problems with what was typed, why extraction failed, the manager's rejection comment and the totals mismatch appear under the form's buttons.
+- **Save and Submit.** *Save* stores the edits only; any field may be empty. *Submit* saves, asks for confirmation in a browser pop-up, then submits. If it is refused, the edits stay saved and every problem is listed at once.
+- **Totals mismatch.** If line items plus tax differ from the total, the first *Submit* saves and shows the mismatch (red cells and a notice) without submitting, and the button becomes *Submit anyway*. The mismatch is shown even when another field is invalid, using the typed amounts (blank tax counts as 0).
+- **Other actions.** *Retry* and *Enter manually* appear on `FAILED` receipts, *Reopen* on `REJECTED` ones.
+- **Errors in a browser** show a page, or a message above the form after a refused move; a script that does not ask for HTML still gets JSON.
+- **Look.** A dark theme (default) and a light theme for every page including login. The sidebar button switches them and the browser remembers the choice (`localStorage`). Colours are named at the top of `app/static/style.css`.
+- **Code.** `routers/employee.py` (pages, fragments), `static/app.js` (row click, click-off, Tab fill, status list, theme button), `services/receipt_list.py` (filters, sorting), `services/money.py`, `templating.py`, `error_handlers.py`, and `templates/`.
+- **Limits.** The tests do not run JavaScript; polling, swaps, the pop-up, row click, click-off, Tab fill and layout were checked by hand. The layout needs a browser with CSS `:has()` (current Chrome, Firefox, Safari).
 
 ## Login and users
 
-Employees and managers log in at `/login` with an email and a password. Every page except `/login`, `/health` and `/static` needs a login. Logging in always leads to `/`, which for now only shows who is logged in and a logout button (the employee and manager screens come in later modules).
+Employees and managers log in at `/login` with an email and password. Every page except `/login`, `/health` and `/static` needs a login, and logging in always leads to `/`.
 
-**Demo accounts.** When the app starts it creates two users if their emails are not in the database yet (`app/services/seed.py`), so a fresh clone works with no setup:
+**Demo accounts.** At startup the app creates two users if their emails are not in the database yet (`app/services/seed.py`), so a fresh clone works with no setup:
 
 | Role | Email | Password |
 | --- | --- | --- |
 | employee | `demo-employee@example.com` | `demo-employee-password` |
 | manager | `demo-manager@example.com` | `demo-manager-password` |
 
-These passwords are **fake, public and for evaluation only**. Set the `DEMO_*` variables (see Configuration) to use other values, and the app logs a warning at every start while a built-in demo password is in use. An existing user is never changed, so changing a `DEMO_*_PASSWORD` value later does not update a password that is already in the database. Emails are saved and matched trimmed and in lower case.
+These passwords are **fake, public and for evaluation only**. Set the `DEMO_*` variables to use others; the app logs a warning at every start while a built-in password is in use. An existing user is never changed, so changing a `DEMO_*_PASSWORD` later does not update a stored password. Emails are saved and matched trimmed and in lower case.
 
 How it works:
 
-- **Passwords** are hashed with Argon2id (the `argon2-cffi` library) before they are saved in `users.password_hash`. The library chooses a random salt and its recommended cost settings, and writes them into the hash string. The plain password is never stored or logged.
-- **The login** is a cookie that holds only the user's id, signed so it cannot be edited. The user is loaded from the database on every request, so a changed role or a deleted user takes effect at once. It lasts `SESSION_MAX_AGE_SECONDS` (8 hours). The cookie is `HttpOnly` (page scripts cannot read it), `SameSite=Lax` (browsers do not send it with requests started by other sites) and `Secure` (sent only over HTTPS).
-- **Logging out** is a POST that removes the cookie from that browser. A GET cannot log anyone out.
-- **Not logged in.** A browser opening a page is redirected to `/login`. An HTMX request gets `401` with an `HX-Redirect: /login` header (a plain redirect would put the login page inside a page fragment). Anything else gets `401` and a short JSON message.
-- **Login errors.** A wrong password and an unknown email get the same message, and an unknown email is still checked against a dummy hash, so neither the message nor the response time shows which emails exist.
+- **Passwords** are hashed with Argon2id (`argon2-cffi`), which picks a random salt and cost settings and writes them into the hash string. The plain password is never stored or logged.
+- **The login** is a signed cookie holding only the user's id, valid for `SESSION_MAX_AGE_SECONDS`. The user is loaded on every request, so a changed role or deleted user takes effect at once. The cookie is `HttpOnly`, `SameSite=Lax` and `Secure`.
+- **Logging out** is a POST that removes the cookie from that browser; a GET cannot log anyone out.
+- **Not logged in.** A browser is redirected to `/login`. An HTMX request gets `401` with `HX-Redirect: /login`, since a plain redirect would put the login page inside a fragment. Anything else gets `401` and JSON.
+- **Login errors.** A wrong password and an unknown email give the same message, and an unknown email is still checked against a dummy hash, so neither message nor timing reveals which emails exist.
 
 Design notes and limitations:
 
-- **The signing key is random and is created every time the app starts.** This is deliberate. A key written in the repository would be public, and anyone who knew it could forge a manager's cookie without a password. A key supplied through an environment variable would need a setup step before `docker compose up` works. Generating it at startup needs neither, and nothing secret is shipped. The costs: every restart or rebuild logs everyone out (running with `--reload` logs you out each time a Python file changes), and the app works only as a single server process, because a second process or container would have a different key and reject the first one's cookies. The start command runs one process, so this holds. There is no setting for the key on purpose; a real deployment needs one (see Future improvements).
-- **The cookie is always `Secure`.** Chrome and Firefox accept it on `http://localhost`, so local use works there. Safari does not, and neither does any other address served over plain `http://` (a LAN IP address or a host name), so login fails in those cases. Use Chrome or Firefox on `http://localhost:8000`, or put the app behind HTTPS.
-- **CSRF** (another site making a logged-in browser submit a form to this app) is handled only by `SameSite=Lax`. There is no per-form token, so the protection depends on the browser honoring that attribute, and the login form itself is not protected.
-- **A stolen cookie works until it expires.** The login lives in the cookie and nothing is stored on the server, so logging out removes it from that browser but cannot cancel a copy.
-- **No `next` parameter.** After login the user always lands on `/`, never on the page they first asked for. Returning to that page would need protection against open redirects (see Future improvements).
-- **Not built:** registration, password change or reset, account lockout, deactivating a user. The accounts are the two demo users.
+- **The signing key is random and created at every start.** Deliberate: a key in the repository would be public and let anyone forge a manager's cookie, and a key from an environment variable needs a setup step. Costs: every restart logs everyone out, and only one server process works.
+- **The cookie is always `Secure`.** Chrome and Firefox accept it on `http://localhost`; Safari and other plain-`http://` addresses (a LAN IP or host name) cannot log in. Use Chrome or Firefox on `http://localhost:8000`, or put the app behind HTTPS.
+- **CSRF** (another site making a logged-in browser submit a form here) is handled only by `SameSite=Lax`. There is no per-form token, and the login form itself is not protected.
+- **A stolen cookie works until it expires.** Nothing is stored on the server, so logging out cannot cancel a copy.
+- **No `next` parameter.** After login the user always lands on `/`; returning to the requested page would need open-redirect protection.
+- **Not built:** registration, password change or reset, account lockout, deactivating a user.
 
 ## Tests
 
@@ -154,10 +166,9 @@ pytest
 
 ## Troubleshooting
 
-- **Docker on Linux, permission errors on `./data`:** the container runs as uid 1000 (a non-root user). This was tested on Docker Desktop for Windows, where it is handled for you. On Linux it works out of the box when your user's uid is 1000 (typically the first user account); otherwise change the owner of `data/` or set `user:` in `docker-compose.yml`. A wrongly owned `data/` usually shows up as a SQLite `unable to open database file` error from the migration step when the container starts.
-
-- **Login does not work in Safari, or on an address other than `http://localhost`:** the login cookie is `Secure`, so the browser only keeps it over HTTPS (Chrome and Firefox make an exception for `localhost`). Use Chrome or Firefox on `http://localhost:8000`.
-- **`RuntimeError: Could not create the demo users` at startup without Docker:** the database has not been migrated. Run `alembic upgrade head` first (see Run without Docker).
+- **Docker on Linux, permission errors on `./data`:** the container runs as uid 1000. This was tested on Docker Desktop for Windows. On Linux it works if your uid is 1000; otherwise change the owner of `data/` or set `user:` in `docker-compose.yml`. A wrong owner shows up as `unable to open database file` at startup.
+- **Login does not work in Safari, or on an address other than `http://localhost`:** the cookie is `Secure`, so the browser keeps it only over HTTPS (Chrome and Firefox make an exception for `localhost`).
+- **`RuntimeError: Could not create the demo users` at startup without Docker:** the database has not been migrated. Run `alembic upgrade head` first.
 
 ## AI tools used
 
@@ -165,34 +176,38 @@ _To be completed. Development log: `docs/AI_LOG.md`._
 
 ## Future improvements
 
-- **Field-level edit history.** Today an employee's edits overwrite the receipt's columns, the raw AI output is kept unchanged in `receipts.extracted_data`, and `audit_events` records status changes only. So the net difference between the AI's values and the final values is visible, but not who changed what, when, or any intermediate edits. A field-level history would close that gap, which matters for audits and disputes. Either write a `FIELD_EDITED` event into `audit_events.detail` (`{field, old, new}`) whenever an edit is saved, or add a `receipt_edits` table (receipt_id, field, old, new, actor_id, created_at). It needs one new migration and one write at the edit endpoint. The saved `extracted_data` is the baseline the first edit is compared against.
-- **Link a duplicate to its original (`duplicate_of_id`).** Today, uploads are checked against existing receipts with the same `file_hash` and flagged. The flag is worked out when a receipt is displayed, and no specific link is stored. A nullable, self-referencing `receipts.duplicate_of_id`, set at upload in a second migration, would let a manager click through to the exact earlier receipt, and would make the flag a stable record that can be queried and reported on. This is one migration (a column plus a foreign key, rebuilt in batch mode on SQLite) and a small change to the upload code.
-- **Employee and manager departures.** Today, foreign keys block deleting a user who still has receipts, reviews or audit events. A standard archive process for separations could move the departing user's rows (and files) into archive tables, possibly with an `is_active` flag on `users` to deactivate login first. Open point: how to archive a manager whose decisions are referenced by other people's receipts.
-- **Manager-defined categories.** Today there is one company-wide `categories` list, defined by the company. Letting managers add or edit categories for their own team or department would give flexibility in a large company. Structurally this means a nullable owner or department column on `categories`, name uniqueness per scope instead of global (a constraint change, so a batch-mode migration), and a manager-facing screen with a permission check.
-- **Retiring categories.** Today the list can grow (new categories are added by migration), but a category that line items use cannot be deleted (foreign key, no cascading deletes), so retiring one isn't supported. The same kind of archive process as for users could move retired categories to an archive table while old line items keep their reference. A lighter first step is an `is_active` flag on `categories` (one migration, plus a filter so the category dropdown hides inactive ones).
-- **Rounding, tips and discounts in the totals.** Today the extractor contract assumes the line items plus tax equal the total, and the mock always produces receipts that do. Real receipts often break this: tax may be rounded per item or per receipt, a tip or service charge may be added after tax, and discounts or coupons reduce the total. Handling them could mean allowing a tolerance of a few cents, extracting tips and discounts as their own values, and showing a mismatch to the employee as a warning with the reason instead of a hard error. The status workflow deliberately takes the softer line for now: a mismatch does not block submission. It is recorded in the submit audit event so the manager can see it, because blocking would strand legitimate receipts that include a tip, a discount or per-item tax rounding. Once those cases are handled, the goal is to turn this warning into a hard rule.
-- **Refunds, credit notes and discount lines.** Today a receipt can only be submitted with a positive total, and every line item must have a positive amount, so a refund (a negative total) or a discount line (a negative line item) cannot be submitted. Supporting them touches several places: the extractor has to read the sign correctly (receipts often print a refund without a minus sign), the form has to accept a minus sign, the UI has to make a refund obvious to the manager, and the totals rule has to hold with negative amounts. The submit rules also reject a purchase date in the future, which catches typing mistakes and placeholder dates.
-- **Time zones in the future-date check.** Today a receipt is refused at submit if its purchase date is after today's date in UTC. For someone whose local date is ahead of UTC (in Australia, early in the morning, for example), a valid same-day receipt is refused for a few hours each day. Possible fixes: allow one day of tolerance, or compare against today's date in a company time zone set by an environment variable.
-- **Stale-state sweeper.** Today nothing moves a receipt that stops making progress. The motivating case: if the server restarts while a receipt is being extracted, the background thread dies with it and the receipt stays in `PROCESSING` forever, because nothing else will move it. A scheduled sweep would find receipts that have sat in one status longer than a threshold and handle each kind:
-  - `PROCESSING` older than N minutes: move to `FAILED` with a reason such as "interrupted", so the employee can retry or enter the data by hand.
-  - `UPLOADED` but never processed: start extraction again, or move to `FAILED` if it cannot start.
-  - `FAILED` and not reviewed: remind the employee to retry or enter the data by hand.
-  - `REVIEW` left untouched: remind the employee to finish and submit.
-  - `SUBMITTED` waiting on a manager: remind or escalate to the manager.
-  - `REJECTED` older than a threshold: close it or archive it, or remind the employee.
+- **Stacked (multi-column) sorting.** Today sorting uses one column. Clicking a second column could keep the first as the tiebreak, with small numbers in the headers and a way to reset.
+- **Sign out after inactivity.** A login lasts a fixed 8 hours. An idle timeout needs a last-active time in the session, a new setting, and care that the 2-second row polling does not count as activity. An expired session also loses unsaved form edits.
+- **Warn before discarding unsaved edits.** Leaving an open form (another row, "Close Preview", the background, a sidebar link) drops typed edits silently. A dirty-form check with a prompt would prevent lost work.
+- **Batch upload.** One file per upload today. Several at once need a multi-file input, one receipt per file, and per-file results.
+- **Multi-page PDFs.** Refused today. Options: let the user pick a page, or create one receipt per page with a way to undo a wrong split.
+- **Keeping the original PDF.** Only the converted PNG is stored. Keeping the PDF would help audits and higher-quality re-conversion, at the cost of storage and serving two file kinds.
+- **Field-level edit history.** Edits overwrite the receipt's columns, the raw AI output stays in `extracted_data`, and `audit_events` records status changes only, so who changed what is not visible. Fix: a `FIELD_EDITED` event (`{field, old, new}`) or a `receipt_edits` table.
+- **Link a duplicate to its original (`duplicate_of_id`).** Uploads are checked against existing receipts with the same `file_hash`, but no link is stored. A nullable self-referencing `receipts.duplicate_of_id`, set at upload, would let a manager click through and make the flag queryable.
+- **Employee and manager departures.** Foreign keys block deleting a user who still has receipts, reviews or audit events. An archive process could move their rows and files to archive tables, with an `is_active` flag to disable login first. Open point: archiving a manager whose decisions other receipts reference.
+- **Manager-defined categories.** There is one company-wide `categories` list. Team-level categories need a nullable owner column, name uniqueness per scope (a batch-mode migration) and a manager screen with a permission check.
+- **Retiring categories.** A category used by line items cannot be deleted (foreign key). A lighter first step is an `is_active` flag on `categories` that the dropdown filters on; a fuller one is an archive table.
+- **Rounding, tips and discounts in the totals.** Real receipts have per-item rounding, tips and discounts, so line items plus tax may not equal the total. Handling them could mean a few cents of tolerance and extracting tips and discounts as their own values. A mismatch only warns for now; the goal is a hard rule once these are handled.
+- **Refunds, credit notes and discount lines.** Totals and line items must be positive today. Supporting negatives touches the extractor (sign), the form, how the manager sees a refund, and the totals rule.
+- **Time zones in the future-date check.** A receipt is refused if its date is after today in UTC, so someone ahead of UTC can have a valid same-day receipt refused for a few hours. Fixes: one day of tolerance, or a company time zone setting.
+- **Stale-state sweeper.** Nothing moves a receipt that stops making progress; for example a restart during extraction leaves it in `PROCESSING` forever. A scheduled sweep could handle each kind:
+  - `PROCESSING` older than N minutes: move to `FAILED` ("interrupted") so the employee can retry or enter data by hand.
+  - `UPLOADED` but never processed: start extraction again, or move to `FAILED`.
+  - `FAILED`, `REVIEW` or `REJECTED` left untouched: remind the employee, or close or archive old rejections.
+  - `SUBMITTED` waiting on a manager: remind or escalate.
 
-  Thresholds would be environment variables, and every action the sweeper takes would be written as an audit event with no actor (the system).
-- **Manager assignment and org charts.** Today the system assumes one manager and one employee. Any manager can decide any submitted receipt, and nothing stops a manager from approving their own receipt. A real company needs each receipt to go to one specific manager. A first step is a nullable self-referencing `users.manager_id` (each employee has one manager), plus a `receipts.assigned_manager_id` copied when the receipt is submitted, so the receipt keeps a permanent record of who it was sent to even if the org chart changes later. That gives the manager a simple queue (their assigned, submitted receipts) and lets the workflow check that only that manager may decide, and that nobody decides their own receipt. Companies with several approvers per employee would need a many-to-many table and a way to choose one at submit time. This needs one migration (a column and a foreign key, rebuilt in batch mode on SQLite), seeded demo relationships, and changes to the manager screen and the workflow checks.
-- **Simultaneous decisions on one receipt.** Before saving a manager's decision, the workflow checks that the receipt is still `SUBMITTED`. That check and the write are two separate steps, so if two managers decide the same receipt at the same instant, both could pass the check, and the later write would win. With one manager in the assumed user network this is unlikely, and I accepted it for simplicity. The fix is a conditional update (`UPDATE receipts SET status = ... WHERE id = ? AND status = 'SUBMITTED'`) that checks how many rows changed, together with the manager assignment above so only one manager can decide a given receipt.
-- **Managers uploading their own receipts.** Today only employees can upload a receipt; the upload endpoint refuses a manager (403). A manager who travels or buys supplies has no way to expense it. Allowing it means dropping the role check in the upload workflow function and deciding who approves a manager's receipt, because a manager approving their own receipt is not blocked today. That depends on the manager assignment above: route a manager's receipt to a different manager, or to a second approver, and refuse self-approval in the workflow.
-- **Stored files in subfolders by owner.** Today every receipt file sits in one flat folder (`UPLOAD_DIR`) under a random name, so finding one person's files means looking each receipt up in the database. Storing them as `UPLOAD_DIR/<owner id>/<random name>` would make manual audits and per-user cleanup simple at scale (and keep any single folder from growing very large). The path would be built from `owner_id` and `generated_filename`, or the owner folder could be stored as part of `generated_filename`, which needs no schema change. Moving existing files is a one-off script. Hash-based file names were rejected, because identical uploads would then share one file and deleting one receipt would remove the file of another.
-- **From demo product to shipped product: accounts and secrets.** Several login choices exist so the project runs with no setup, and each would have to change before a real deployment:
-  - *Demo users with public passwords.* The two accounts and their passwords are written in the code and this README. A shipped product would have no built-in passwords: no automatic seeding (or seeding only when the operator supplies the values), a create-user command or an admin screen, and a forced password change at first login.
-  - *Random signing key.* The key is generated at every start (see Login and users), so restarts log everyone out and only one process works. A shipped product needs a persistent key from a secret store or an environment variable, ideally with support for rotating it, so sessions survive restarts and several processes or containers can share them.
-  - *HTTPS.* The cookie is already `Secure`; production needs the app behind HTTPS (TLS terminated by a reverse proxy), which also lifts the local-only Chrome/Firefox restriction.
-- **Account management.** Today there is no way to add a user, change a password, reset a forgotten one or deactivate someone. Needs invitations or an admin screen, a password reset by email, and an `is_active` flag on `users` (the same flag mentioned under departures above) that the login checks.
-- **Login hardening.** Rate limiting or temporary lockout after repeated failed logins, a minimum password length and a check against known leaked passwords, optional multi-factor authentication, and an audit record of logins. The password library can also report when a stored hash used older cost settings (`check_needs_rehash`), so hashes could be upgraded at the next successful login.
-- **Server-side sessions.** Today the login lives in the cookie, so a stolen cookie works until it expires and "log out everywhere" or ending a user's sessions after a password change is impossible. A `sessions` table (one migration) holding a random id in the cookie would allow revoking sessions.
-- **CSRF tokens.** Today only `SameSite=Lax` protects form posts. A per-session token in every form (and sent as a header by HTMX), or a check of the `Origin` header on every POST, would add protection that does not depend on the browser, including for the login form.
-- **Returning to the requested page after login (`next`).** Deliberately not built: after login the user always lands on `/`. If added, only local paths may be accepted (start with a single `/`, no `//`, no backslash), otherwise `/login?next=https://other-site` becomes an open redirect that sends a freshly logged-in user to a look-alike site.
-- **Role guard for pages.** Who may make each move is decided in the workflow, and routers only check that someone is logged in. Once the manager screens exist, a small dependency that refuses non-managers on manager-only pages (before any workflow call) would give them a clean 403 page.
+  Thresholds would be environment variables, and every action would be an audit event with no actor.
+- **Manager assignment and org charts.** One manager and one employee are assumed; any manager can decide any receipt, including their own. A first step: `users.manager_id` plus `receipts.assigned_manager_id` copied at submit, so each manager gets a queue and the workflow can refuse other deciders and self-approval.
+- **Simultaneous decisions on one receipt.** The `SUBMITTED` check and the write are separate steps, so two managers deciding at the same instant could both pass. Accepted for simplicity with one manager. Fix: a conditional `UPDATE ... WHERE status = 'SUBMITTED'` that checks the row count, plus manager assignment.
+- **Managers uploading their own receipts.** The upload endpoint refuses managers (403). Allowing it means dropping that role check and routing a manager's receipt to a different approver, which depends on manager assignment.
+- **Stored files in subfolders by owner.** All files sit in one flat folder. `UPLOAD_DIR/<owner id>/<random name>` would ease audits and per-user cleanup, with a one-off script to move existing files. Hash-based names were rejected because identical uploads would share one file.
+- **From demo product to shipped product: accounts and secrets.** Each of these exists so the project runs with no setup:
+  - *Demo users with public passwords.* A shipped product has no built-in passwords: no automatic seeding, a create-user command or admin screen, and a forced password change at first login.
+  - *Random signing key.* A persistent key from a secret store or environment variable, ideally rotatable, so sessions survive restarts and several processes can share them.
+  - *HTTPS.* Run behind a reverse proxy that terminates TLS, which also lifts the Chrome/Firefox localhost restriction.
+- **Account management.** No way to add a user, change or reset a password, or deactivate someone. Needs invitations or an admin screen, email password reset, and an `is_active` flag checked at login.
+- **Login hardening.** Rate limiting or lockout, a minimum password length and leaked-password check, optional multi-factor authentication, and login audit records. `check_needs_rehash` could upgrade old hashes at the next login.
+- **Server-side sessions.** A stolen cookie works until it expires, and sessions cannot be ended after a password change. A `sessions` table (one migration) with a random id in the cookie would allow revoking.
+- **CSRF tokens.** A per-session token in every form (and sent by HTMX), or an `Origin` check on every POST, would protect independently of the browser, including the login form.
+- **Returning to the requested page after login (`next`).** Not built. If added, accept only local paths (a single leading `/`, no `//`, no backslash); otherwise `/login?next=https://other-site` is an open redirect.
+- **Role guard for pages.** The workflow decides who may make each move; routers only check for a login. A small dependency refusing non-managers on manager pages would give a clean 403 page once those exist.
