@@ -199,14 +199,13 @@ def test_the_sidebar_counts_receipts_that_need_attention_and_links_to_them(act_a
 # --- who sees what ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("url", ["/", "/receipts/new"])
-def test_a_manager_sees_a_placeholder_and_no_employee_links(act_as, client, manager, url):
+def test_a_manager_who_opens_the_upload_page_is_told_it_is_for_employees(act_as, client, manager):
     act_as(manager)
 
-    page = client.get(url)
+    page = client.get("/receipts/new")
 
     assert page.status_code == 200
-    assert "built in module 8" in page.text
+    assert "Employees only" in page.text
     assert "Upload New Receipt" not in page.text
 
 
@@ -813,3 +812,37 @@ def test_the_stylesheet_has_both_themes_and_the_script_remembers_the_choice(clie
 
     assert ':root[data-theme="light"]' in css and ':root[data-theme="dark"]' in css
     assert "localStorage.setItem(\"theme\"" in script and "[data-theme-toggle]" in script
+
+
+# --- module 8 follow-ups: where Reopen sits, and how wide the form column is --------------------------------
+
+
+def test_reopen_sits_under_the_line_items_in_a_button_row_and_above_the_messages(act_as, client, session, employee, manager):
+    receipt = review_receipt(session, employee, status=S.REJECTED)
+    session.add(Review(receipt_id=receipt.id, manager_id=manager.id, decision=Decision.REJECTED, comment="Wrong total"))
+    session.commit()
+    act_as(employee)
+
+    page = client.get(f"/receipts/{receipt.id}").text
+
+    reopen = page.index(f'action="/receipts/{receipt.id}/reopen"')
+    assert page.index('<table class="line-items">') < page.index("</fieldset>") < reopen < page.index("Wrong total")
+    assert page.index('class="receipt-form"') < reopen  # not above the form any more
+    assert '<div class="buttons"><button type="submit" class="primary">Reopen for editing</button></div>' in page[reopen:]
+    assert page.count("Reopen for editing") == 1 and page.count('action="/receipts/%d/reopen"' % receipt.id) == 1
+
+
+@pytest.mark.parametrize("status", [S.REVIEW, S.SUBMITTED, S.APPROVED, S.FAILED, S.PROCESSING])
+def test_only_a_rejected_receipt_offers_reopen(act_as, client, session, employee, status):
+    receipt = review_receipt(session, employee, status=status)
+    act_as(employee)
+
+    assert "/reopen" not in client.get(f"/receipts/{receipt.id}").text
+
+
+def test_the_form_column_is_narrower_than_the_preview_in_both_views(client):
+    css = client.get("/static/style.css").text
+
+    assert ".detail { display: grid; grid-template-columns: minmax(14rem, 1fr) minmax(12.4rem, 0.53fr);" in css
+    # the line-item boxes shrink with the column instead of running out of it
+    assert 'table.line-items input[name="item_category"] { width: 100%;' in css and "table.line-items { width: 100%; }" in css
