@@ -1,0 +1,19 @@
+<section id="detail-pane" class="detail-pane">
+  {% if selected %}
+  <div class="detail">
+    <div class="detail-preview">
+      <div class="detail-head">
+        <h3>{{ selected.original_filename }}</h3>
+        <span>
+          <a href="/receipts/{{ selected.id }}/file" target="_blank" rel="noopener">Open full size</a>
+          &middot; <a href="/{{ qsx }}" class="close-preview">Close Preview</a>
+        </span>
+      </div>
+      <img class="preview" src="/receipts/{{ selected.id }}/file" alt="The uploaded receipt, {{ selected.original_filename }}">
+    </div>
+    <div class="detail-form">
+      {% include "_manager_form.html" %}
+    </div>
+  </div>
+  {% endif %}
+</section>

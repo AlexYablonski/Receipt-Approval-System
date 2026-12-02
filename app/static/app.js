@@ -52,14 +52,15 @@ document.addEventListener("click", (event) => {
 /* 5. The table's links and the filter form are built when the page is loaded. If a receipt was opened since
       (HTMX changes the address without reloading), they would forget it. Point them at the address in the
       address bar instead, so sorting, filtering and paging keep the receipt open. */
+const onReceiptPage = () => location.pathname.startsWith("/receipts/") || location.pathname.startsWith("/manager/receipts/");
 document.addEventListener("click", (event) => {
   const link = event.target.closest("#table-region a[href='/'], #table-region a[href^='/?']");
-  if (!link || !location.pathname.startsWith("/receipts/") || event.defaultPrevented) return;
+  if (!link || !onReceiptPage() || event.defaultPrevented) return;
   event.preventDefault();
   location.href = location.pathname + link.getAttribute("href").slice(1);
 });
 document.addEventListener("submit", (event) => {
-  if (event.target.id === "filters" && location.pathname.startsWith("/receipts/")) event.target.action = location.pathname;
+  if (event.target.id === "filters" && onReceiptPage()) event.target.action = location.pathname;
 });
 
 /* Scrolling the table sideways would leave the open status list behind, so close it. */

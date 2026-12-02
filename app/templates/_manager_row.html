@@ -1,0 +1,21 @@
+{% from "_macros.html" import badge %}
+{% from "_manager_macros.html" import pane_link %}
+{# One table row. The whole row opens the receipt (see app.js): the hidden link is what that click presses, so a row
+   click and the action button do exactly the same thing. #}
+<tr id="row-{{ r.id }}">
+  <td class="nowrap">{{ r.created_at|utc }}{{ pane_link(r, qsx, "", "row-open") }}</td>
+  <td>{{ r.merchant or "—" }}</td>
+  <td class="nowrap">{{ r.purchase_date or "—" }}</td>
+  <td class="num">{{ (r.total_cents|money) or "—" }}</td>
+  <td>{{ r.currency or "—" }}</td>
+  <td class="num">{{ (r.tax_cents|money) or "—" }}</td>
+  <td title="{{ r.owner.email }}">{{ r.owner.name }}</td>
+  <td>{{ badge(r.status) }}</td>
+  <td class="actions">
+    {% if r.status.value == "SUBMITTED" %}
+    {{ pane_link(r, qsx, "Review") }}
+    {% else %}
+    {{ pane_link(r, qsx, "View") }}
+    {% endif %}
+  </td>
+</tr>

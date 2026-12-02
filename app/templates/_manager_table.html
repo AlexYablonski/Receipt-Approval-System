@@ -1,0 +1,92 @@
+<section id="table-region" class="table-region">
+  <h2>Receipts</h2>
+
+  {# The filters, in the same order as the columns they filter. An ordinary GET form: the choices live in the URL, so
+     they survive a refresh and the Back button. Sorting is kept when filtering. #}
+  <form id="filters" class="filters" method="get" action="{{ page_path }}">
+    {% if filters.sort != "uploaded" %}<input type="hidden" name="sort" value="{{ filters.sort }}">{% endif %}
+    {% if filters.direction != "desc" %}<input type="hidden" name="dir" value="{{ filters.direction }}">{% endif %}
+    <div class="filter">
+      <span>Uploaded (UTC)</span>
+      <div class="pair">
+        <input type="date" name="uploaded_from" value="{{ filters.text.uploaded_from }}" aria-label="Uploaded from">
+        <input type="date" name="uploaded_to" value="{{ filters.text.uploaded_to }}" aria-label="Uploaded to">
+      </div>
+    </div>
+    <div class="filter">
+      <span>Merchant</span>
+      <div class="pair">
+        <input type="search" name="merchant" value="{{ filters.merchant }}" placeholder="Contains&hellip;" aria-label="Merchant contains">
+      </div>
+    </div>
+    <div class="filter">
+      <span>Purchase date</span>
+      <div class="pair">
+        <input type="date" name="purchase_from" value="{{ filters.text.purchase_from }}" aria-label="Purchased from">
+        <input type="date" name="purchase_to" value="{{ filters.text.purchase_to }}" aria-label="Purchased to">
+      </div>
+    </div>
+    <div class="filter">
+      <span>Total</span>
+      <div class="pair">
+        <input type="text" name="total_min" inputmode="decimal" size="8" value="{{ filters.text.total_min }}" placeholder="At least" aria-label="Total at least">
+        <input type="text" name="total_max" inputmode="decimal" size="8" value="{{ filters.text.total_max }}" placeholder="At most" aria-label="Total at most">
+      </div>
+    </div>
+    <div class="filter">
+      <span>Employee</span>
+      <div class="pair">
+        <input type="search" name="employee" value="{{ filters.employee }}" placeholder="Name contains&hellip;" aria-label="Employee name contains">
+      </div>
+    </div>
+    <div class="filter">
+      <span>Status</span>
+      {# A drop-down list of check boxes. app.js places the open list on screen. #}
+      <details class="status-filter">
+        <summary>{% if filters.statuses %}{{ filters.statuses|length }} selected{% else %}Any status{% endif %}</summary>
+        <div class="menu">
+          {% for value in status_choices %}
+          <label><input type="checkbox" name="status" value="{{ value }}"{% if value in filters.statuses %} checked{% endif %}> {{ value|capitalize }}</label>
+          {% endfor %}
+        </div>
+      </details>
+    </div>
+    <div class="filter filter-buttons">
+      <button type="submit" class="primary">Apply</button>
+      <a class="btn" href="{{ page_path }}">Clear</a>
+    </div>
+  </form>
+  {% if filters.problems %}
+  <ul class="problems">{% for problem in filters.problems %}<li>{{ problem }}</li>{% endfor %}</ul>
+  {% endif %}
+
+  <p class="note">Totals are compared as numbers, whatever the currency. Click a column name to sort.</p>
+
+  <div class="table-scroll">
+    <table class="receipts">
+      <thead>
+        <tr>
+          {% for key, label in columns %}
+          {% set next_direction = "desc" if (filters.sort == key and filters.direction == "asc") else "asc" %}
+          <th><a href="{{ page_path }}?{{ filters.query(sort=key, dir=next_direction, page=None) }}">{{ label }}{% if filters.sort == key %} {{ "▲" if filters.direction == "asc" else "▼" }}{% endif %}</a></th>
+          {% endfor %}
+          <th>Action</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for r in page.rows %}
+        {% include "_manager_row.html" %}
+        {% else %}
+        <tr><td colspan="9" class="empty">No receipts match.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <nav class="pager" aria-label="Pages">
+    <span>{% if page.total %}Showing {{ page.first }}&ndash;{{ page.last }} of {{ page.total }}{% else %}No receipts{% endif %}</span>
+    {% if page.page > 1 %}<a href="{{ page_path }}?{{ filters.query(page=(page.page - 1) if page.page > 2 else None) }}">&lsaquo; Previous</a>{% endif %}
+    <span>Page {{ page.page }} of {{ page.pages }}</span>
+    {% if page.page < page.pages %}<a href="{{ page_path }}?{{ filters.query(page=page.page + 1) }}">Next &rsaquo;</a>{% endif %}
+  </nav>
+</section>

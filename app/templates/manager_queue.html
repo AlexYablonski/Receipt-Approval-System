@@ -1,0 +1,12 @@
+{% extends "layout.html" %}
+
+{% block title %}Receipts - Receipt Approval System{% endblock %}
+
+{% block content %}
+{% set oob = False %}
+{% include "_selected_style.html" %}
+<div class="workspace">
+  {% include "_manager_table.html" %}
+  {% include "_manager_pane.html" %}
+</div>
+{% endblock %}

@@ -1,0 +1,7 @@
+{# A link that opens a receipt in the manager's detail pane without reloading the page (the same idea as pane_link in
+   _macros.html, with the manager's addresses). Without JavaScript it is an ordinary link to the whole page. #}
+{% macro pane_link(r, qsx, label, class="btn") -%}
+<a class="{{ class }}" href="/manager/receipts/{{ r.id }}{{ qsx }}"
+   hx-get="/manager/fragments/receipts/{{ r.id }}{{ qsx }}" hx-target="#detail-pane" hx-swap="outerHTML"
+   hx-push-url="/manager/receipts/{{ r.id }}{{ qsx }}">{{ label }}</a>
+{%- endmacro %}

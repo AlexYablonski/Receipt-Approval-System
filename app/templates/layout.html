@@ -23,6 +23,14 @@
           {% if needs_attention_count %}<span class="count">{{ needs_attention_count }}</span>{% endif %}</a>
       </li>
     </ul>
+    {% elif user.role.value == "manager" %}
+    <ul>
+      <li><a href="/" {% if nav == "queue" %}class="active" aria-current="page"{% endif %}>Receipts</a></li>
+      <li>
+        <a href="/?status=SUBMITTED">Needs attention
+          {% if needs_attention_count %}<span class="count">{{ needs_attention_count }}</span>{% endif %}</a>
+      </li>
+    </ul>
     {% endif %}
     <form method="post" action="/logout"><button type="submit" class="linklike">Log out</button></form>
     <button type="button" class="theme-toggle" data-theme-toggle>Light mode</button>

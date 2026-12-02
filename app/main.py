@@ -10,7 +10,7 @@ from starlette.middleware.sessions import SessionMiddleware
 from app import error_handlers
 from app.auth import handle_not_logged_in
 from app.config import settings
-from app.routers import employee, login, receipts
+from app.routers import employee, login, manager, receipts
 from app.services.seed import seed_demo_users
 from app.services.workflow import InvalidTransition, PermissionDenied, ValidationFailed
 from app.templating import BASE_DIR
@@ -49,6 +49,7 @@ app.add_exception_handler(ValidationFailed, error_handlers.handle_validation_fai
 app.include_router(login.router)
 app.include_router(receipts.router)
 app.include_router(employee.router)
+app.include_router(manager.router)
 app.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")
 
 

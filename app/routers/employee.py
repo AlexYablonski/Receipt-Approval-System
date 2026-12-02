@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 from app.auth import get_current_user
 from app.db import get_db, get_session_factory
 from app.models import Category, LineItem, Receipt, ReceiptStatus as S, Review, Role, User
+from app.routers import manager
 from app.services.money import format_cents, parse_money
 from app.services.receipt_list import COLUMNS, parse_filters, query_receipts
 from app.services.workflow import (
@@ -154,8 +155,9 @@ def _pane_response(request: Request, db: Session, user: User, receipt: Receipt):
 
 @router.get("/")
 def my_receipts(request: Request, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    if user.role != Role.EMPLOYEE:
-        return render(request, user, "manager_placeholder.html", db=db)
+    if user.role == Role.MANAGER:
+        # The manager's queue lives at the same address but is its own code (routers/manager.py).
+        return manager.queue_page(request, db, user)
     return _workspace(request, db, user, None)
 
 

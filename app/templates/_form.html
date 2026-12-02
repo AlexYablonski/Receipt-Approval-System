@@ -14,12 +14,6 @@
 </div>
 
 {% else %}
-{% if status == "REJECTED" %}
-<form method="post" action="/receipts/{{ selected.id }}/reopen{{ qsx }}" class="reopen">
-  <button type="submit">Reopen for editing</button>
-</form>
-{% endif %}
-
 <form method="post" action="/receipts/{{ selected.id }}{{ qsx }}" class="receipt-form" autocomplete="off">
   {# A disabled fieldset disables every field in it, which is how a locked receipt is shown. #}
   <fieldset class="fields"{% if not editable %} disabled{% endif %}>
@@ -70,6 +64,13 @@
   </div>
   {% endif %}
 </form>
+
+{% if status == "REJECTED" %}
+{# Where the Save and Submit buttons are for a receipt in review. #}
+<form method="post" action="/receipts/{{ selected.id }}/reopen{{ qsx }}" class="reopen">
+  <div class="buttons"><button type="submit" class="primary">Reopen for editing</button></div>
+</form>
+{% endif %}
 {% endif %}
 
 {# Messages about this receipt sit under the buttons, next to the fields they are about. #}
