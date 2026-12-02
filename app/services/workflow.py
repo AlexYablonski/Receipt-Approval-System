@@ -305,15 +305,36 @@ def _submit_problems(receipt: Receipt, items: list[LineItem]) -> list[str]:
     return problems
 
 
-def _totals_mismatch(receipt: Receipt, items: list[LineItem]) -> dict[str, int] | None:
-    items_plus_tax = sum(item.amount_cents for item in items) + (receipt.tax_cents or 0)
-    if items_plus_tax == receipt.total_cents:
+def totals_difference(total_cents: int, tax_cents: int | None, amounts: list[int]) -> dict[str, int] | None:
+    """How far the line item amounts plus tax are from the total, or None when they agree. A missing tax
+    counts as 0. Works on plain numbers so a page can also check what the employee has typed but not saved."""
+    items_plus_tax = sum(amounts) + (tax_cents or 0)
+    if items_plus_tax == total_cents:
         return None
     return {
         "line_items_plus_tax_cents": items_plus_tax,
-        "total_cents": receipt.total_cents,
-        "difference_cents": receipt.total_cents - items_plus_tax,
+        "total_cents": total_cents,
+        "difference_cents": total_cents - items_plus_tax,
     }
+
+
+def _totals_mismatch(receipt: Receipt, items: list[LineItem]) -> dict[str, int] | None:
+    return totals_difference(receipt.total_cents, receipt.tax_cents, [item.amount_cents for item in items])
+
+
+def submit_problems(session: Session, receipt: Receipt) -> list[str]:
+    """Everything that would stop this receipt being submitted right now (the same checks `submit` makes),
+    without submitting. Lets a page show the real problems before it asks about a totals mismatch."""
+    return _submit_problems(receipt, _line_items(session, receipt))
+
+
+def totals_mismatch(session: Session, receipt: Receipt) -> dict[str, int] | None:
+    """For showing the employee: how far line items + tax are from the total, or None when they agree.
+    Also None while the total or the line items are not filled in yet, because there is nothing to compare."""
+    items = _line_items(session, receipt)
+    if receipt.total_cents is None or not items:
+        return None
+    return _totals_mismatch(receipt, items)
 
 
 def submit(session: Session, receipt: Receipt, actor: User | None) -> None:

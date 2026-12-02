@@ -1,0 +1,5 @@
+<tr class="li-row">
+  <td><input type="text" name="item_amount" inputmode="decimal" size="9" value="{{ amount }}" aria-label="Line item amount"{% if mismatch %} class="invalid"{% endif %}></td>
+  <td><input type="text" name="item_category" list="categories" value="{{ category }}" aria-label="Line item category"></td>
+  <td>{% if editable %}<button type="button" class="linklike" tabindex="-1" onclick="this.closest('tr').remove()">Remove</button>{% endif %}</td>
+</tr>

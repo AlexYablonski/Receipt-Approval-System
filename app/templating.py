@@ -1,9 +1,67 @@
-"""The Jinja2 template engine, shared by main.py and the routers."""
+"""The Jinja2 template engine, shared by main.py and the routers, plus the one function every page uses to
+render a template (render) and one-time messages (flash)."""
 
+from datetime import datetime
 from pathlib import Path
+from typing import Any
 
+from fastapi import Request
 from fastapi.templating import Jinja2Templates
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from app.config import settings
+from app.models import Receipt, ReceiptStatus, Role, User
+from app.services.money import format_cents
 
 BASE_DIR = Path(__file__).resolve().parent
 
 templates = Jinja2Templates(directory=BASE_DIR / "templates")
+
+# Registered once here, so a template can write {{ receipt.total_cents|money }}.
+templates.env.filters["money"] = format_cents
+templates.env.filters["utc"] = lambda value: value.strftime("%Y-%m-%d %H:%M") if isinstance(value, datetime) else ""
+# Templates read settings through this (the sidebar shows which extractor is active).
+templates.env.globals["app_settings"] = settings
+
+# The receipts an employee has to do something about: shown as the "Needs attention" count in the sidebar.
+NEEDS_ATTENTION = (ReceiptStatus.FAILED, ReceiptStatus.REVIEW, ReceiptStatus.REJECTED)
+
+
+def wants_html(request: Request) -> bool:
+    """True for a browser page request. Scripts and the test client send another Accept header and keep
+    getting JSON (the same test the 401 handler in auth.py uses)."""
+    return "text/html" in request.headers.get("accept", "")
+
+
+def flash(request: Request, message: str, category: str = "error") -> None:
+    """Keep a one-time message for the next page that is shown. It lives in the login cookie's session, and
+    render() removes it as soon as a page has displayed it."""
+    request.session.setdefault("flashes", []).append({"message": message, "category": category})
+
+
+def render(
+    request: Request,
+    user: User | None,
+    template: str,
+    *,
+    db: Session | None = None,
+    status_code: int = 200,
+    fragment: bool = False,
+    headers: dict[str, str] | None = None,
+    **context: Any,
+):
+    """Render a template with what every page needs: the logged-in user, one-time messages, and the
+    sidebar's "Needs attention" count (only when `db` is given). A fragment (a piece of a page that HTMX
+    fetches in the background) does not take the one-time messages, because it has nowhere to show them
+    and would throw them away."""
+    context["user"] = user
+    context["flashes"] = [] if fragment else request.session.pop("flashes", [])
+    context["needs_attention_count"] = 0
+    if db is not None and user is not None and user.role == Role.EMPLOYEE and not fragment:
+        context["needs_attention_count"] = db.scalar(
+            select(func.count())
+            .select_from(Receipt)
+            .where(Receipt.owner_id == user.id, Receipt.status.in_(NEEDS_ATTENTION))
+        )
+    return templates.TemplateResponse(request, template, context, status_code=status_code, headers=headers)

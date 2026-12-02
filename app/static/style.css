@@ -1,7 +1,166 @@
+/* Two themes, dark (the default) and light, chosen by data-theme on <html> (the sidebar button sets it and
+   remembers it in the browser). Every colour is named once here; color-scheme makes the browser's own controls
+   (date pickers, scrollbars, the category suggestion list) match. */
+:root, :root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #11151b;
+  --surface: #1a2029;
+  --surface-2: #232b37;
+  --hover: #2d3746;
+  --border: #364152;
+  --text: #e6e9ee;
+  --muted: #9aa6b6;
+  --accent: #3b82f6;
+  --accent-hover: #2f6fdb;
+  --link: #7db1ff;
+  --selected: #1f3a5c;
+  --danger: #f4796f;
+  --ok: #4cd08a;
+  --warn: #f5b041;
+  --info: #7db1ff;
+  --purple: #b8a2f5;
+  --tint-danger: #321a19;
+  --tint-ok: #12281d;
+  --tint-warn: #33270f;
+  --tint-info: #14243b;
+  --tint-purple: #251f3d;
+  --shadow: rgba(0, 0, 0, 0.5);
+}
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f4f6f9;
+  --surface: #ffffff;
+  --surface-2: #eef1f5;
+  --hover: #e2e7ee;
+  --border: #c9d1dc;
+  --text: #1b2430;
+  --muted: #5a6677;
+  --accent: #2563eb;
+  --accent-hover: #1d4fc4;
+  --link: #1d4fc4;
+  --selected: #d6e6ff;
+  --danger: #b42318;
+  --ok: #157f4a;
+  --warn: #9a5b00;
+  --info: #1d4fc4;
+  --purple: #6b46c1;
+  --tint-danger: #fdeceb;
+  --tint-ok: #e6f6ed;
+  --tint-warn: #fff3dc;
+  --tint-info: #e5eefc;
+  --tint-purple: #efe9fb;
+  --shadow: rgba(20, 30, 50, 0.25);
+}
+
+/* Plain pages (login, errors) */
 body {
   font-family: system-ui, sans-serif;
   max-width: 48rem;
   margin: 2rem auto;
   padding: 0 1rem;
   line-height: 1.5;
+  color: var(--text);
+  background: var(--bg);
 }
+a { color: var(--link); }
+input, textarea, select { font: inherit; color: var(--text); background: var(--surface-2); border: 1px solid var(--border); border-radius: 0.25rem; padding: 0.25rem 0.4rem; }
+input:focus-visible, textarea:focus-visible, select:focus-visible, button:focus-visible, a:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+/* The app: a sidebar and a content area that uses the whole window */
+body.app { max-width: none; margin: 0; padding: 0; line-height: 1.4; font-size: 0.92rem; }
+.shell { display: grid; grid-template-columns: 12.5rem minmax(0, 1fr); min-height: 100vh; }
+.sidebar { background: var(--surface); border-right: 1px solid var(--border); padding: 1rem; display: flex; flex-direction: column; gap: 1rem; }
+.sidebar .brand { font-weight: 700; }
+.sidebar ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.25rem; }
+.sidebar a { display: block; padding: 0.4rem 0.5rem; border-radius: 0.3rem; color: inherit; text-decoration: none; }
+.sidebar a:hover, .sidebar a.active { background: var(--surface-2); }
+.sidebar .count { background: #b42318; color: #fff; border-radius: 1rem; padding: 0 0.45rem; font-size: 0.75rem; margin-left: 0.25rem; }
+.sidebar .meta a { display: inline; padding: 0; }
+.sidebar .who, .sidebar .meta { font-size: 0.8rem; color: var(--muted); word-break: break-all; }
+.sidebar .meta { margin-top: auto; }
+.theme-toggle { margin-top: auto; align-self: start; }
+.theme-toggle + .meta { margin-top: 0; }
+.content { padding: 1rem 1.25rem; min-width: 0; }
+h2 { margin: 0 0 0.75rem; }
+
+button, .btn { font: inherit; padding: 0.25rem 0.6rem; border: 1px solid var(--border); border-radius: 0.3rem; background: var(--surface-2); cursor: pointer; text-decoration: none; color: var(--text); display: inline-block; }
+button:hover, .btn:hover { background: var(--hover); }
+button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+button.primary:hover { background: var(--accent-hover); }
+button:disabled { opacity: 0.6; cursor: not-allowed; }
+button.linklike { border: 0; background: none; color: var(--link); padding: 0; text-decoration: underline; }
+form.inline { display: inline; }
+
+.flash, .notice { border: 1px solid var(--border); border-left-width: 4px; border-radius: 0.3rem; padding: 0.5rem 0.75rem; margin: 0 0 0.75rem; background: var(--surface); }
+.flash-success, .notice-ok { background: var(--tint-ok); border-color: var(--ok); }
+.flash-error, .notice-error { background: var(--tint-danger); border-color: var(--danger); }
+.flash-warning, .notice-warn { background: var(--tint-warn); border-color: var(--warn); }
+.notice ul { margin: 0.25rem 0 0; padding-left: 1.25rem; }
+.notices { margin-top: 0.9rem; }
+.note { color: var(--muted); font-size: 0.82rem; margin: 0.25rem 0; }
+.problems { color: var(--danger); }
+
+/* Table on the left; the preview and the form beside it when a receipt is open. The table scrolls sideways
+   if the window is too narrow. */
+.workspace { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.25rem; align-items: start; }
+.workspace:has(.detail) { grid-template-columns: minmax(22rem, 1.2fr) minmax(0, 1.8fr); }
+.table-region { min-width: 0; }
+.table-scroll { overflow-x: auto; border: 1px solid var(--border); border-radius: 0.3rem; }
+table.receipts { border-collapse: collapse; width: 100%; white-space: nowrap; }
+table.receipts th, table.receipts td { padding: 0.35rem 0.6rem; text-align: left; border-bottom: 1px solid var(--border); vertical-align: middle; }
+table.receipts thead th { background: var(--surface); }
+table.receipts th a { color: inherit; text-decoration: none; }
+table.receipts th a:hover { text-decoration: underline; }
+table.receipts tbody tr { cursor: pointer; }
+table.receipts tbody tr:hover > td { background: var(--surface); }
+table.receipts td.num { text-align: right; font-variant-numeric: tabular-nums; }
+table.receipts td.description { max-width: 12rem; overflow: hidden; text-overflow: ellipsis; }
+table.receipts td.actions { white-space: nowrap; }
+table.receipts td.actions > * { margin-right: 0.35rem; vertical-align: middle; }
+table.receipts td.empty { text-align: center; color: var(--muted); padding: 1.5rem; cursor: default; }
+a.row-open { display: none; }
+
+/* The filters above the table, in the same order as the columns, wrapping onto more lines when the area is narrow */
+form.filters { display: flex; flex-wrap: wrap; gap: 0.4rem 0.8rem; align-items: end; margin: 0 0 0.75rem; }
+.filter { display: flex; flex-direction: column; gap: 0.15rem; }
+.filter > span { font-size: 0.75rem; color: var(--muted); }
+.filter .pair { display: flex; gap: 0.25rem; }
+.filter input[type="date"] { width: 7.6rem; font-size: 0.76rem; padding: 0.2rem 0.3rem; }
+.filter input[type="search"] { width: 7.5rem; font-size: 0.78rem; }
+.filter input[type="text"] { width: 5rem; font-size: 0.78rem; }
+.filter-buttons { flex-direction: row; gap: 0.4rem; }
+details.status-filter summary { cursor: pointer; font-size: 0.78rem; border: 1px solid var(--border); border-radius: 0.25rem; padding: 0.25rem 0.5rem; background: var(--surface-2); min-width: 6.5rem; }
+details.status-filter .menu { position: fixed; z-index: 10; background: var(--surface-2); border: 1px solid var(--border); border-radius: 0.3rem; padding: 0.4rem 0.6rem; display: flex; flex-direction: column; gap: 0.2rem; box-shadow: 0 4px 14px var(--shadow); }
+details.status-filter .menu label { display: flex; gap: 0.4rem; font-size: 0.8rem; }
+.pager { display: flex; gap: 1rem; align-items: center; margin-top: 0.6rem; }
+
+/* Status badges: coloured text on a tinted background; the word is always there too */
+.badge { display: inline-flex; align-items: center; font-size: 0.75rem; font-weight: 600; padding: 0.05rem 0.5rem; border-radius: 1rem; border: 1px solid currentColor; }
+.badge-uploaded, .badge-processing { color: var(--info); background: var(--tint-info); }
+.badge-review { color: var(--warn); background: var(--tint-warn); }
+.badge-submitted { color: var(--purple); background: var(--tint-purple); }
+.badge-approved { color: var(--ok); background: var(--tint-ok); }
+.badge-rejected, .badge-failed { color: var(--danger); background: var(--tint-danger); }
+.spinner { display: inline-block; width: 0.75em; height: 0.75em; margin-right: 0.35em; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin 0.8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 3s; } }
+
+/* The detail pane: image in the middle, the form and its messages on the right */
+.detail { display: grid; grid-template-columns: minmax(14rem, 1fr) minmax(19rem, 1.15fr); gap: 1rem; align-items: start; }
+.detail-head { display: flex; justify-content: space-between; gap: 0.5rem; align-items: baseline; }
+.detail-head h3 { margin: 0 0 0.4rem; font-size: 1rem; overflow-wrap: anywhere; }
+img.preview { max-width: 100%; border: 1px solid var(--border); border-radius: 0.3rem; margin-bottom: 0.75rem; }
+.processing { padding: 1rem; border: 1px dashed var(--border); border-radius: 0.3rem; color: var(--info); }
+.failed, .reopen { margin-bottom: 0.75rem; }
+fieldset.fields { border: 0; padding: 0; margin: 0; min-width: 0; }
+.receipt-form label { display: flex; flex-direction: column; margin-bottom: 0.5rem; font-size: 0.82rem; color: var(--muted); }
+.receipt-form input:disabled, .receipt-form textarea:disabled { background: var(--surface); color: var(--muted); border-color: var(--border); }
+.receipt-form input.invalid { border-color: var(--danger); background: var(--tint-danger); outline: 1px solid var(--danger); }
+.receipt-form h4 { margin: 0.75rem 0 0.35rem; }
+.line-items-area { display: flex; gap: 1rem; align-items: start; flex-wrap: wrap; }
+table.line-items td, table.line-items th { padding: 0.15rem 0.3rem 0.15rem 0; text-align: left; font-weight: 400; font-size: 0.8rem; color: var(--muted); }
+.cheatsheet { border: 1px solid var(--border); border-radius: 0.3rem; padding: 0.4rem 0.7rem; background: var(--surface); min-width: 8rem; }
+.cheatsheet h5 { margin: 0 0 0.25rem; }
+.cheatsheet ul { margin: 0; padding-left: 1.1rem; }
+.buttons { display: flex; gap: 0.5rem; margin-top: 0.9rem; }
+.upload-page { max-width: 36rem; }

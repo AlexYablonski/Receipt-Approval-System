@@ -1,0 +1,3 @@
+{# Highlights the selected receipt's row. It is a style element, so the highlight can move when the detail
+   pane changes: the pane's response carries a copy marked hx-swap-oob, which HTMX swaps into this one. #}
+<style id="selected-style"{% if oob %} hx-swap-oob="true"{% endif %}>{% if selected %}#row-{{ selected.id }} > td { background: var(--selected); }{% endif %}</style>

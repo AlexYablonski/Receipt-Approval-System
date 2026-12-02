@@ -1,0 +1,28 @@
+{% from "_macros.html" import pane_link, badge %}
+{# One table row. While the receipt is being extracted the row fetches itself again every 2 seconds and
+   replaces itself; the replacement for a receipt that has moved on has no hx-* attributes, which ends the polling. #}
+<tr id="row-{{ r.id }}"{% if r.status.value in ("UPLOADED", "PROCESSING") %} hx-get="/fragments/receipts/{{ r.id }}/row{{ qsx }}" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
+  {# The whole row opens the receipt (see app.js). The hidden link is what that click presses, so a row click and the
+     action button do exactly the same thing, including for FAILED rows whose action buttons are not links. #}
+  <td class="nowrap">{{ r.created_at|utc }}{{ pane_link(r, qsx, "", "row-open") }}</td>
+  <td>{{ r.merchant or "—" }}</td>
+  <td class="nowrap">{{ r.purchase_date or "—" }}</td>
+  <td class="num">{{ (r.total_cents|money) or "—" }}</td>
+  <td>{{ r.currency or "—" }}</td>
+  <td class="num">{{ (r.tax_cents|money) or "—" }}</td>
+  <td class="description" title="{{ r.description or '' }}">{{ r.description or "—" }}</td>
+  <td>{{ badge(r.status) }}</td>
+  <td class="actions">
+    {% set status = r.status.value %}
+    {% if status == "FAILED" %}
+    <form method="post" action="/receipts/{{ r.id }}/retry{{ qsx }}" class="inline"><button type="submit">Retry</button></form>
+    <form method="post" action="/receipts/{{ r.id }}/manual-entry{{ qsx }}" class="inline"><button type="submit">Enter manually</button></form>
+    {% elif status == "REVIEW" %}
+    {{ pane_link(r, qsx, "Review & edit") }}
+    {% elif status == "REJECTED" %}
+    {{ pane_link(r, qsx, "View comment & reopen") }}
+    {% else %}
+    {{ pane_link(r, qsx, "View") }}
+    {% endif %}
+  </td>
+</tr>

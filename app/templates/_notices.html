@@ -1,0 +1,33 @@
+{# Everything the employee should read about this receipt, in one place under the form's buttons: problems with
+   what they typed, why extraction failed, the manager's comment, and a totals mismatch. #}
+<div class="notices">
+  {% if problems %}
+  <div class="notice notice-error" role="alert">
+    <strong>Please fix the following:</strong>
+    <ul>{% for problem in problems %}<li>{{ problem }}</li>{% endfor %}</ul>
+  </div>
+  {% endif %}
+
+  {% if selected.status.value == "FAILED" %}
+  <div class="notice notice-error"><strong>Extraction failed.</strong> {{ selected.failure_reason or "No reason was recorded." }}</div>
+  {% endif %}
+
+  {% if review %}
+    {% if review.decision.value == "rejected" %}
+    <div class="notice notice-error">
+      <strong>{% if selected.status.value == "REJECTED" %}Rejected by your manager{% else %}Earlier rejection by your manager{% endif %}:</strong>
+      {{ review.comment }}
+    </div>
+    {% else %}
+    <div class="notice notice-ok"><strong>Approved</strong>{% if review.comment %}: {{ review.comment }}{% endif %}</div>
+    {% endif %}
+  {% endif %}
+
+  {% if mismatch %}
+  <div class="notice notice-warn">
+    <strong>The totals do not match.</strong>
+    Line items plus tax come to {{ mismatch.line_items_plus_tax_cents|money }}{% if selected.currency %} {{ selected.currency }}{% endif %},
+    but the total is {{ mismatch.total_cents|money }} (difference {{ mismatch.difference_cents|money }}).
+  </div>
+  {% endif %}
+</div>

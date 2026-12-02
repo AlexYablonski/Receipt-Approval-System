@@ -1,0 +1,76 @@
+{% set status = selected.status.value %}
+
+{% if status in ("UPLOADED", "PROCESSING") %}
+{# Polls until the extractor is done. The server answers 204 (nothing to change) until then. #}
+<div class="processing" hx-get="/fragments/receipts/{{ selected.id }}/ready{{ qsx }}" hx-trigger="every 2s" hx-target="#detail-pane" hx-swap="outerHTML">
+  <span class="spinner" aria-hidden="true"></span> Extracting the receipt's details&hellip; this updates by itself.
+</div>
+
+{% elif status == "FAILED" %}
+<div class="failed">
+  <p>No details could be read from this receipt. Try again, or type them in yourself.</p>
+  <form method="post" action="/receipts/{{ selected.id }}/retry{{ qsx }}" class="inline"><button type="submit">Retry extraction</button></form>
+  <form method="post" action="/receipts/{{ selected.id }}/manual-entry{{ qsx }}" class="inline"><button type="submit">Enter details manually</button></form>
+</div>
+
+{% else %}
+{% if status == "REJECTED" %}
+<form method="post" action="/receipts/{{ selected.id }}/reopen{{ qsx }}" class="reopen">
+  <button type="submit">Reopen for editing</button>
+</form>
+{% endif %}
+
+<form method="post" action="/receipts/{{ selected.id }}{{ qsx }}" class="receipt-form" autocomplete="off">
+  {# A disabled fieldset disables every field in it, which is how a locked receipt is shown. #}
+  <fieldset class="fields"{% if not editable %} disabled{% endif %}>
+    {% set bad = " invalid" if mismatch else "" %}
+    <label>Merchant <input type="text" name="merchant" value="{{ form.merchant }}"></label>
+    <label>Purchase date <input type="date" name="purchase_date" value="{{ form.purchase_date }}"></label>
+    <label>Currency <input type="text" name="currency" maxlength="3" size="4" value="{{ form.currency }}" placeholder="USD"></label>
+    <label>Total <input type="text" name="total" inputmode="decimal" class="amount{{ bad }}" value="{{ form.total }}"></label>
+    <label>Tax <input type="text" name="tax" inputmode="decimal" class="amount{{ bad }}" value="{{ form.tax }}"></label>
+    <label>Description <textarea name="description" rows="2">{{ form.description }}</textarea></label>
+
+    <h4>Line items</h4>
+    <div class="line-items-area">
+      <div>
+        <table class="line-items">
+          <thead><tr><th>Amount</th><th>Category</th><th></th></tr></thead>
+          <tbody id="line-items-body">
+            {% for amount, category in form.rows %}
+            {% include "_line_item_row.html" %}
+            {% endfor %}
+          </tbody>
+        </table>
+        {% if editable %}
+        <button type="button" hx-get="/fragments/line-item-row" hx-target="#line-items-body" hx-swap="beforeend">+ Add line item</button>
+        {% endif %}
+      </div>
+      {% if editable %}
+      <aside class="cheatsheet" aria-label="Categories">
+        <h5>Categories</h5>
+        <ul>{% for name in category_names %}<li>{{ name }}</li>{% endfor %}</ul>
+        <p class="note">Type a name from this list. Matching ignores capital letters.</p>
+      </aside>
+      <datalist id="categories">{% for name in category_names %}<option value="{{ name }}">{% endfor %}</datalist>
+      {% endif %}
+    </div>
+  </fieldset>
+
+  {% if editable %}
+  <div class="buttons">
+    <button type="submit" name="action" value="save">Save</button>
+    {% if mismatch %}
+    <button type="submit" name="action" value="submit_anyway" class="primary"
+            onclick="return confirm('The totals do not match. Submit this receipt anyway? You will not be able to edit it unless your manager rejects it.')">Submit anyway</button>
+    {% else %}
+    <button type="submit" name="action" value="submit" class="primary"
+            onclick="return confirm('Submit this receipt for approval? You will not be able to edit it unless your manager rejects it.')">Submit</button>
+    {% endif %}
+  </div>
+  {% endif %}
+</form>
+{% endif %}
+
+{# Messages about this receipt sit under the buttons, next to the fields they are about. #}
+{% include "_notices.html" %}

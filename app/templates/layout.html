@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+
+{# The page frame for logged-in pages: a sidebar and the content. The login and error pages use base.html. #}
+
+{% block body_class %}app{% endblock %}
+{% block header %}{% endblock %}
+
+{% block main %}
+<div class="shell">
+  <nav class="sidebar" aria-label="Main">
+    <div class="brand">Receipt Approval</div>
+    <div class="who">
+      <strong>{{ user.name }}</strong><br>
+      {{ user.email }}<br>
+      {{ user.role.value }}
+    </div>
+    {% if user.role.value == "employee" %}
+    <ul>
+      <li><a href="/" {% if nav == "receipts" %}class="active" aria-current="page"{% endif %}>My Receipts</a></li>
+      <li><a href="/receipts/new" {% if nav == "upload" %}class="active" aria-current="page"{% endif %}>Upload New Receipt</a></li>
+      <li>
+        <a href="/?status=FAILED&amp;status=REVIEW&amp;status=REJECTED">Needs attention
+          {% if needs_attention_count %}<span class="count">{{ needs_attention_count }}</span>{% endif %}</a>
+      </li>
+    </ul>
+    {% endif %}
+    <form method="post" action="/logout"><button type="submit" class="linklike">Log out</button></form>
+    <button type="button" class="theme-toggle" data-theme-toggle>Light mode</button>
+    <div class="meta">Extractor: {{ app_settings.extractor }} &middot; <a href="/health">health</a></div>
+  </nav>
+  <main class="content">
+    {% for flash in flashes %}
+    <div class="flash flash-{{ flash.category }}" role="status">{{ flash.message }}</div>
+    {% endfor %}
+    {% block content %}{% endblock %}
+  </main>
+</div>
+{% endblock %}

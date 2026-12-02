@@ -1,9 +1,0 @@
-{% extends "base.html" %}
-
-{% block content %}
-<p>The app is running.</p>
-<p>Logged in as <strong>{{ user.name }}</strong> ({{ user.email }}, {{ user.role.value }}).</p>
-<form method="post" action="/logout"><button type="submit">Log out</button></form>
-<p>Extractor: <strong>{{ extractor }}</strong></p>
-<p><a href="/health">Health check</a></p>
-{% endblock %}

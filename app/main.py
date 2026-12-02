@@ -1,16 +1,19 @@
 import secrets
 from contextlib import asynccontextmanager
 
-from fastapi import Depends, FastAPI, Request
+from fastapi import FastAPI
+from fastapi.exceptions import RequestValidationError
 from fastapi.staticfiles import StaticFiles
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.sessions import SessionMiddleware
 
-from app.auth import get_current_user, handle_not_logged_in
+from app import error_handlers
+from app.auth import handle_not_logged_in
 from app.config import settings
-from app.models import User
-from app.routers import login, receipts
+from app.routers import employee, login, receipts
 from app.services.seed import seed_demo_users
-from app.templating import BASE_DIR, templates
+from app.services.workflow import InvalidTransition, PermissionDenied, ValidationFailed
+from app.templating import BASE_DIR
 
 
 @asynccontextmanager
@@ -35,9 +38,17 @@ app.add_middleware(
     https_only=True,
 )
 app.add_exception_handler(401, handle_not_logged_in)
+# A handler registered for a status code (401 above) wins over one registered for the class, so every other
+# HTTP error, and the workflow's own errors, get the browser-page-or-JSON treatment in error_handlers.py.
+app.add_exception_handler(StarletteHTTPException, error_handlers.handle_http_error)
+app.add_exception_handler(RequestValidationError, error_handlers.handle_request_validation_error)
+app.add_exception_handler(InvalidTransition, error_handlers.handle_invalid_transition)
+app.add_exception_handler(PermissionDenied, error_handlers.handle_permission_denied)
+app.add_exception_handler(ValidationFailed, error_handlers.handle_validation_failed)
 
 app.include_router(login.router)
 app.include_router(receipts.router)
+app.include_router(employee.router)
 app.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")
 
 
@@ -45,8 +56,3 @@ app.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")
 def health():
     # Reporting the extractor also proves that env vars reach the app (e.g. through compose).
     return {"status": "ok", "extractor": settings.extractor}
-
-
-@app.get("/")
-def index(request: Request, user: User = Depends(get_current_user)):
-    return templates.TemplateResponse(request, "index.html", {"extractor": settings.extractor, "user": user})

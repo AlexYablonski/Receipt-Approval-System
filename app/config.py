@@ -27,7 +27,7 @@ class Settings(BaseSettings):
 
     # Seconds the mock extractor waits before returning, to imitate a slow AI call.
     # Tests set it to 0. A negative value stops the app at startup.
-    mock_delay_seconds: float = Field(default=2.0, ge=0)
+    mock_delay_seconds: float = Field(default=4.0, ge=0)
 
     # When true, every mock extraction fails, to exercise the FAILED and retry paths.
     mock_fail: bool = False

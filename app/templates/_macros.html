@@ -1,0 +1,13 @@
+{# A link that opens a receipt in the detail pane without reloading the page. Without JavaScript it is an
+   ordinary link to the whole page. hx-push-url puts the receipt's page address in the address bar. #}
+{% macro pane_link(r, qsx, label, class="btn") -%}
+<a class="{{ class }}" href="/receipts/{{ r.id }}{{ qsx }}"
+   hx-get="/fragments/receipts/{{ r.id }}{{ qsx }}" hx-target="#detail-pane" hx-swap="outerHTML"
+   hx-push-url="/receipts/{{ r.id }}{{ qsx }}">{{ label }}</a>
+{%- endmacro %}
+
+{% macro badge(status) -%}
+<span class="badge badge-{{ status.value|lower }}">
+  {%- if status.value in ("UPLOADED", "PROCESSING") %}<span class="spinner" aria-hidden="true"></span>{% endif -%}
+  {{ status.value }}</span>
+{%- endmacro %}
