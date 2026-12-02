@@ -37,7 +37,9 @@ def wants_html(request: Request) -> bool:
 def flash(request: Request, message: str, category: str = "error") -> None:
     """Keep a one-time message for the next page that is shown. It lives in the login cookie's session, and
     render() removes it as soon as a page has displayed it."""
-    request.session.setdefault("flashes", []).append({"message": message, "category": category})
+    # Assign a new list instead of appending to the one in the session: the session only sends its cookie again
+    # when a key is SET, so an in-place append to an existing list was lost when a second message queued up.
+    request.session["flashes"] = [*request.session.get("flashes", []), {"message": message, "category": category}]
 
 
 def render(
@@ -52,16 +54,22 @@ def render(
     **context: Any,
 ):
     """Render a template with what every page needs: the logged-in user, one-time messages, and the
-    sidebar's "Needs attention" count (only when `db` is given). A fragment (a piece of a page that HTMX
+    sidebar's "Needs attention" count (only when `db` is given; for a manager it counts the receipts waiting for a decision). A fragment (a piece of a page that HTMX
     fetches in the background) does not take the one-time messages, because it has nowhere to show them
     and would throw them away."""
     context["user"] = user
     context["flashes"] = [] if fragment else request.session.pop("flashes", [])
     context["needs_attention_count"] = 0
-    if db is not None and user is not None and user.role == Role.EMPLOYEE and not fragment:
-        context["needs_attention_count"] = db.scalar(
-            select(func.count())
-            .select_from(Receipt)
-            .where(Receipt.owner_id == user.id, Receipt.status.in_(NEEDS_ATTENTION))
-        )
+    if db is not None and user is not None and not fragment:
+        if user.role == Role.EMPLOYEE:
+            context["needs_attention_count"] = db.scalar(
+                select(func.count())
+                .select_from(Receipt)
+                .where(Receipt.owner_id == user.id, Receipt.status.in_(NEEDS_ATTENTION))
+            )
+        else:
+            # For a manager: every employee's receipt that is waiting for a decision.
+            context["needs_attention_count"] = db.scalar(
+                select(func.count()).select_from(Receipt).where(Receipt.status == ReceiptStatus.SUBMITTED)
+            )
     return templates.TemplateResponse(request, template, context, status_code=status_code, headers=headers)
