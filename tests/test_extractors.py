@@ -139,7 +139,7 @@ def test_mock_settings_defaults(monkeypatch):
     monkeypatch.delenv("MOCK_DELAY_SECONDS", raising=False)
     fresh = Settings(_env_file=None)
     assert fresh.mock_fail is False
-    assert fresh.mock_delay_seconds == 2.0
+    assert fresh.mock_delay_seconds == 4.0
 
 
 def test_mock_fail_env_var_is_read(monkeypatch):

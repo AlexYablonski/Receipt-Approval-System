@@ -147,7 +147,7 @@ def test_a_real_login_can_upload_a_receipt(client, session):
     response = client.post("/receipts", files={"file": ("lunch.png", PNG)}, follow_redirects=False)
     assert response.status_code == 303
     receipt = session.get(Receipt, 1)
-    assert response.headers["location"] == "/receipts/1"
+    assert response.headers["location"] == "/"
     assert receipt.owner_id == user.id
 
 

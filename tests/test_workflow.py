@@ -692,3 +692,81 @@ def test_upload_to_approval_with_one_rejection(session, owner, manager, uploads,
         "RECEIPT_APPROVED",
     ]
     assert len(session.scalars(select(Review)).all()) == 2
+
+
+# --- reading the totals and the submit problems without submitting (module 7) ---------------------
+
+
+def ready_to_submit(session, owner, **overrides):
+    """A receipt in REVIEW that passes every submit check: items (1400) + tax (100) = total (1500)."""
+    fields = dict(
+        status=S.REVIEW, merchant="Cafe", purchase_date=date(2026, 5, 1), total_cents=1500, currency="USD", tax_cents=100
+    )
+    fields.update(overrides)
+    receipt = make_receipt(session, owner, **fields)
+    session.add(LineItem(receipt_id=receipt.id, amount_cents=1400, category_id=session.scalar(select(Category.id))))
+    session.commit()
+    return receipt
+
+
+def test_totals_mismatch_is_none_when_line_items_plus_tax_equal_the_total(session):
+    owner = make_user(session)
+
+    assert workflow.totals_mismatch(session, ready_to_submit(session, owner)) is None
+
+
+def test_totals_mismatch_reports_the_difference_and_matches_what_submit_records(session):
+    owner = make_user(session)
+    receipt = ready_to_submit(session, owner, total_cents=2000)
+
+    shown = workflow.totals_mismatch(session, receipt)
+    submit(session, receipt, owner)
+
+    assert shown == {"line_items_plus_tax_cents": 1500, "total_cents": 2000, "difference_cents": 500}
+    event = session.scalars(select(AuditEvent).where(AuditEvent.receipt_id == receipt.id)).one()
+    assert event.detail["totals_mismatch"] == shown
+
+
+def test_totals_mismatch_is_none_while_there_is_nothing_to_compare(session):
+    owner = make_user(session)
+    no_total = ready_to_submit(session, owner, total_cents=None)
+    no_items = make_receipt(session, owner, status=S.REVIEW, total_cents=500)
+
+    assert workflow.totals_mismatch(session, no_total) is None  # not an error, and not a crash on None
+    assert workflow.totals_mismatch(session, no_items) is None
+
+
+def test_submit_problems_lists_what_submit_would_refuse_and_changes_nothing(session):
+    owner = make_user(session)
+    incomplete = make_receipt(session, owner, status=S.REVIEW)
+
+    problems = workflow.submit_problems(session, incomplete)
+
+    with pytest.raises(ValidationFailed) as refused:
+        submit(session, incomplete, owner)
+    assert problems == refused.value.problems and len(problems) > 3
+    assert incomplete.status == S.REVIEW
+
+
+def test_submit_problems_is_empty_for_a_receipt_that_can_be_submitted(session):
+    owner = make_user(session)
+
+    assert workflow.submit_problems(session, ready_to_submit(session, owner)) == []
+
+
+def test_a_missing_tax_counts_as_zero_in_the_totals_check(session):
+    owner = make_user(session)
+    receipt = ready_to_submit(session, owner, tax_cents=None, total_cents=1400)  # the one item is 1400
+
+    assert workflow.totals_mismatch(session, receipt) is None
+    assert workflow.totals_mismatch(session, ready_to_submit(session, owner, tax_cents=None, total_cents=1500)) == {
+        "line_items_plus_tax_cents": 1400, "total_cents": 1500, "difference_cents": 100,
+    }
+
+
+def test_totals_difference_works_on_plain_numbers():
+    assert workflow.totals_difference(1500, 100, [1400]) is None
+    assert workflow.totals_difference(1400, None, [1400]) is None  # no tax counts as 0
+    assert workflow.totals_difference(2000, None, [1000, 500]) == {
+        "line_items_plus_tax_cents": 1500, "total_cents": 2000, "difference_cents": 500,
+    }

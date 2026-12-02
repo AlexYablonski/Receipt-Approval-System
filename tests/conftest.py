@@ -6,10 +6,12 @@ from alembic import command
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.auth import get_current_user
 from app.config import settings
 from app.db import create_db_engine, get_db, get_session_factory
 from app.main import app
-from tests.helpers import alembic_config
+from app.models import Role
+from tests.helpers import alembic_config, make_user
 
 
 @pytest.fixture
@@ -51,3 +53,29 @@ def client(engine, session, upload_dir, monkeypatch):
     app.dependency_overrides[get_session_factory] = lambda: sessionmaker(bind=engine)
     yield TestClient(app, base_url="https://testserver")
     app.dependency_overrides.clear()
+
+
+@pytest.fixture
+def employee(session):
+    return make_user(session, email="employee@example.com")
+
+
+@pytest.fixture
+def other_employee(session):
+    return make_user(session, email="other@example.com")
+
+
+@pytest.fixture
+def manager(session):
+    return make_user(session, email="manager@example.com", role=Role.MANAGER)
+
+
+@pytest.fixture
+def act_as(client):
+    """Choose who is "logged in" by replacing get_current_user. For tests about something other than logging
+    in (the real login is tested in test_auth.py)."""
+
+    def choose(user):
+        app.dependency_overrides[get_current_user] = lambda: user
+
+    return choose
