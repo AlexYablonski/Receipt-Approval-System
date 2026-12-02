@@ -2,7 +2,7 @@
 
 A lightweight web app where employees upload receipts, AI extracts the data, the employee reviews and submits, and a manager approves or rejects.
 
-> Work in progress. So far: scaffolding, the database schema, the extractor interface with a mock extractor, the status workflow, receipt upload and storage, login with demo users, and the employee pages. The manager pages come next.
+> Work in progress. So far: scaffolding, the database schema, the extractor interface with a mock extractor, the status workflow, receipt upload and storage, login with demo users, the employee pages and the manager pages. The live Ollama extractor comes next.
 
 ## Requirements
 
@@ -112,7 +112,7 @@ Design notes and limitations:
 
 ## Employee pages
 
-Employees work in **My Receipts** (`/`): a table of their receipts on the left and, once one is selected, its image and its form. The sidebar shows who is logged in, My Receipts, Upload New Receipt, Needs attention (a count of `FAILED`, `REVIEW` and `REJECTED` receipts, opening the filtered table), Log out and a Light/Dark button. A manager sees a placeholder until module 8.
+Employees work in **My Receipts** (`/`): a table of their receipts on the left and, once one is selected, its image and its form (the form column is about two thirds as wide as the image column, so the image stays easy to read). The sidebar shows who is logged in, My Receipts, Upload New Receipt, Needs attention (a count of `FAILED`, `REVIEW` and `REJECTED` receipts, opening the filtered table), Log out and a Light/Dark button. Managers have their own pages (see [Manager pages](#manager-pages)); a manager who opens the upload page is told it is for employees.
 
 - **The table.** Columns: upload time (UTC), merchant, purchase date, total, currency, tax, description, status (coloured text) and an action button. Clicking anywhere on a row opens that receipt. Rows being extracted show a spinner and refresh themselves every 2 seconds, with no page reload.
 - **Filters and sorting.** Above the table, in column order: upload date range, merchant, purchase date range, total range and a status drop-down of check boxes, with Apply and Clear. Click a column name to sort; rows with no value come first in either direction. 50 rows per page. Totals compare across currencies as plain numbers.
@@ -122,11 +122,23 @@ Employees work in **My Receipts** (`/`): a table of their receipts on the left a
 - **Messages.** Problems with what was typed, why extraction failed, the manager's rejection comment and the totals mismatch appear under the form's buttons.
 - **Save and Submit.** *Save* stores the edits only; any field may be empty. *Submit* saves, asks for confirmation in a browser pop-up, then submits. If it is refused, the edits stay saved and every problem is listed at once.
 - **Totals mismatch.** If line items plus tax differ from the total, the first *Submit* saves and shows the mismatch (red cells and a notice) without submitting, and the button becomes *Submit anyway*. The mismatch is shown even when another field is invalid, using the typed amounts (blank tax counts as 0).
-- **Other actions.** *Retry* and *Enter manually* appear on `FAILED` receipts, *Reopen* on `REJECTED` ones.
+- **Other actions.** *Retry* and *Enter manually* appear on `FAILED` receipts. *Reopen for editing* appears on `REJECTED` ones, under the line items where Save and Submit sit for a receipt in review, above the messages.
 - **Errors in a browser** show a page, or a message above the form after a refused move; a script that does not ask for HTML still gets JSON.
 - **Look.** A dark theme (default) and a light theme for every page including login. The sidebar button switches them and the browser remembers the choice (`localStorage`). Colours are named at the top of `app/static/style.css`.
 - **Code.** `routers/employee.py` (pages, fragments), `static/app.js` (row click, click-off, Tab fill, status list, theme button), `services/receipt_list.py` (filters, sorting), `services/money.py`, `templating.py`, `error_handlers.py`, and `templates/`.
 - **Limits.** The tests do not run JavaScript; polling, swaps, the pop-up, row click, click-off, Tab fill and layout were checked by hand. The layout needs a browser with CSS `:has()` (current Chrome, Firefox, Safari).
+
+## Manager pages
+
+A manager who logs in lands on **Receipts** (`/`): a table of every employee's submitted and decided receipts, with the selected receipt's image and details beside it. It reuses the employee layout (table, image, form column, themes), but the code and templates are separate (`routers/manager.py`, `templates/manager_*.html` and `_manager_*.html`), so nothing here can change what an employee sees.
+
+- **Who may open them.** Everything under `/manager/...` sits behind one dependency, `require_manager` (`app/auth.py`), attached to the whole router so no manager route can forget it. Anyone else, including a logged-in employee, gets the same 404 as for a page that does not exist; a logged-out visitor is sent to the login page. This protects what the pages *show* (every employee's receipts). Who may approve or reject is still decided in the workflow as well, so a mistake in the guard could not let an employee make a decision.
+- **What a manager sees.** Only `SUBMITTED`, `APPROVED` and `REJECTED` receipts, from every employee, whichever manager decided them. Drafts (`UPLOADED`, `PROCESSING`, `REVIEW`, `FAILED`) are the employee's own work: they are not listed and answer 404 by id. The limit is part of the database query, so a status typed into the address can only narrow the list.
+- **The table.** The employee's table with an **Employee** column in place of Description. Filters, in column order: upload date range, merchant, purchase date range, total range, employee (the name contains the text, ignoring capitals) and a status drop-down with the three statuses. Every column sorts, including Employee. 50 rows per page. Clicking a row opens it; the choices stay in the address.
+- **Needs attention.** The sidebar shows how many receipts wait for a decision and opens the table filtered to `SUBMITTED`.
+- **The detail pane.** The image, the employee's name and email, the fields (read-only, including the description) and the line items with their categories. Messages sit under the buttons: a totals mismatch (red cells and a notice, as the employee saw it before submitting) and every earlier decision on the receipt, newest first, so a resubmitted receipt shows why it was rejected before.
+- **Deciding.** A comment box with **Approve** (green) and **Reject** (red), the same colours in both themes, each asking for confirmation in a browser pop-up and switching both buttons off once the decision is sent. A rejection needs a comment: with none, nothing is saved, the box turns red and a message explains. An approval's comment is optional. Afterwards the manager is back at the table, with its filters kept and a one-time message. If the receipt was already decided (for example a second tab), a browser gets a message and a script gets `409`; the first decision stands.
+- **Limits.** Decisions cannot be undone: `APPROVED` is final and a rejected receipt goes back to the employee. There is no manager assignment, so every manager sees and can decide every submitted receipt (see Future improvements). Both buttons switch off once a decision is sent, and the pop-up makes an accidental one unlikely; two browser tabs or a script can still send two decisions, and the second is refused. The tests do not run JavaScript; row click, pop-ups, colours and layout were checked by hand.
 
 ## Login and users
 
@@ -197,7 +209,7 @@ _To be completed. Development log: `docs/AI_LOG.md`._
   - `SUBMITTED` waiting on a manager: remind or escalate.
 
   Thresholds would be environment variables, and every action would be an audit event with no actor.
-- **Manager assignment and org charts.** One manager and one employee are assumed; any manager can decide any receipt, including their own. A first step: `users.manager_id` plus `receipts.assigned_manager_id` copied at submit, so each manager gets a queue and the workflow can refuse other deciders and self-approval.
+- **Manager assignment and org charts.** One manager and one employee are assumed; any manager can decide any receipt, including their own, and the manager's table shows every manager's decisions. A first step: `users.manager_id` plus `receipts.assigned_manager_id` copied at submit, so each manager gets a queue and the workflow can refuse other deciders and self-approval.
 - **Simultaneous decisions on one receipt.** The `SUBMITTED` check and the write are separate steps, so two managers deciding at the same instant could both pass. Accepted for simplicity with one manager. Fix: a conditional `UPDATE ... WHERE status = 'SUBMITTED'` that checks the row count, plus manager assignment.
 - **Managers uploading their own receipts.** The upload endpoint refuses managers (403). Allowing it means dropping that role check and routing a manager's receipt to a different approver, which depends on manager assignment.
 - **Stored files in subfolders by owner.** All files sit in one flat folder. `UPLOAD_DIR/<owner id>/<random name>` would ease audits and per-user cleanup, with a one-off script to move existing files. Hash-based names were rejected because identical uploads would share one file.
@@ -210,4 +222,5 @@ _To be completed. Development log: `docs/AI_LOG.md`._
 - **Server-side sessions.** A stolen cookie works until it expires, and sessions cannot be ended after a password change. A `sessions` table (one migration) with a random id in the cookie would allow revoking.
 - **CSRF tokens.** A per-session token in every form (and sent by HTMX), or an `Origin` check on every POST, would protect independently of the browser, including the login form.
 - **Returning to the requested page after login (`next`).** Not built. If added, accept only local paths (a single leading `/`, no `//`, no backslash); otherwise `/login?next=https://other-site` is an open redirect.
-- **Role guard for pages.** The workflow decides who may make each move; routers only check for a login. A small dependency refusing non-managers on manager pages would give a clean 403 page once those exist.
+- **Bulk decisions and reversing a decision.** A manager decides one receipt at a time, and an approval cannot be undone. Bulk approve would need a selection column and per-receipt results; reversing needs a new status or move and an audit event.
+- **Filter by employee email, or pick from a list.** The employee filter matches the name only and the employee has to type it. A drop-down of employees (and matching the email) would help once there are many.
