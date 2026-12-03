@@ -6,7 +6,7 @@ the tests) gets the plain status code and a JSON message, as before."""
 
 from collections.abc import Callable
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, RedirectResponse
 from sqlalchemy.orm import Session
 
@@ -15,6 +15,7 @@ from app.config import settings
 from app.db import get_db, get_session_factory
 from app.models import Receipt, Role, User
 from app.services import storage
+from app.services.extractors import available_extractors
 from app.services.workflow import PermissionDenied, process_receipt, register_upload
 from app.templating import render, wants_html
 
@@ -35,10 +36,20 @@ def upload_receipt(
     request: Request,
     file: UploadFile,
     background_tasks: BackgroundTasks,
+    extractor: str | None = Form(None),
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
     session_factory: Callable[[], Session] = Depends(get_session_factory),
 ):
+    # 0. Which extractor? The form's choice, checked against the names this server offers (mock always, gemini only
+    #    with a Gemini key). No choice means the EXTRACTOR default. Checked first, so a bad name stores nothing.
+    chosen = (extractor or "").strip() or settings.extractor
+    if chosen not in available_extractors():
+        message = "That extractor is not available."
+        if wants_html(request):
+            return render(request, user, "upload.html", db=db, status_code=400, nav="upload", error=message)
+        raise HTTPException(status_code=400, detail=message)
+
     # 1. Store the file. If this fails, nothing was written, so there is nothing to clean up.
     try:
         stored = storage.save_upload(file.file, settings.upload_dir, settings.max_upload_bytes)
@@ -68,7 +79,7 @@ def upload_receipt(
 
     # 3. Background tasks run after the response is sent, so the commit above has happened by then and
     #    process_receipt (which opens its own session) can see the row.
-    background_tasks.add_task(process_receipt, receipt.id, session_factory=session_factory)
+    background_tasks.add_task(process_receipt, receipt.id, session_factory=session_factory, extractor_name=chosen)
 
     # 303 See Other: the browser follows with a GET, so refreshing the page does not upload again.
     # It lands on My Receipts, where the new receipt is the top row and shows its status as it is extracted.

@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.models import Receipt, ReceiptStatus, Role, User
+from app.services.extractors import available_extractors, extractor_label
 from app.services.money import format_cents
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -23,6 +24,11 @@ templates.env.filters["money"] = format_cents
 templates.env.filters["utc"] = lambda value: value.strftime("%Y-%m-%d %H:%M") if isinstance(value, datetime) else ""
 # Templates read settings through this (the sidebar shows which extractor is active).
 templates.env.globals["app_settings"] = settings
+# The upload page's extractor choice: (name, label) pairs, read on every render because the gemini one is
+# offered only while a Gemini key is set.
+templates.env.globals["extractor_choices"] = lambda: [
+    (name, extractor_label(name)) for name in available_extractors()
+]
 
 # The receipts an employee has to do something about: shown as the "Needs attention" count in the sidebar.
 NEEDS_ATTENTION = (ReceiptStatus.FAILED, ReceiptStatus.REVIEW, ReceiptStatus.REJECTED)

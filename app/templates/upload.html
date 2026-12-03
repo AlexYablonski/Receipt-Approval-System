@@ -16,6 +16,22 @@
         <input type="file" name="file" required accept=".jpg,.jpeg,.png,.pdf,image/jpeg,image/png,application/pdf">
       </label>
     </p>
+    <p>
+      <label>Reader<br>
+        {# Which extractor reads this receipt. Mock is always offered; Gemini only when the server has a Gemini key. #}
+        <select name="extractor"
+                onchange="document.getElementById('live-note').hidden = this.value !== 'gemini'">
+          {% for name, label in extractor_choices() %}
+          <option value="{{ name }}"{% if name == app_settings.extractor %} selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </label>
+    </p>
+    <p class="note" id="live-note"{% if app_settings.extractor != "gemini" %} hidden{% endif %}>
+      Reading with Gemini sends the receipt image to Google (Gemini API, free tier), which may use it to improve its
+      products. Only upload receipts you are allowed to share. Very long or faded receipts may be read
+      incompletely, so check every field before you submit.
+    </p>
     <p class="note">
       JPEG, PNG or a single-page PDF, up to {{ "%g"|format(app_settings.max_upload_bytes / 1048576) }} MB.
       A PDF is turned into an image when it is uploaded. One file at a time.

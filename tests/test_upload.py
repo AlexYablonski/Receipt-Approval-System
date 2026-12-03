@@ -339,3 +339,141 @@ def test_a_script_still_gets_json_for_the_same_problem(act_as, client, employee)
 
     assert response.status_code == 415
     assert response.json() == {"detail": "Only JPEG, PNG and PDF files are accepted."}
+
+
+# --- choosing the extractor per upload (module 9, M9-3) --------------------------------------------
+
+
+def post_with_extractor(client, session, value, accept=None):
+    headers = {"accept": accept} if accept else {}
+    response = client.post(
+        "/receipts",
+        files={"file": ("lunch.png", PNG, "image/png")},
+        data={} if value is None else {"extractor": value},
+        headers=headers,
+        follow_redirects=False,
+    )
+    session.expire_all()
+    return response
+
+
+def started_detail(session):
+    receipt = session.scalar(select(Receipt))
+    return session.scalar(
+        select(AuditEvent.detail).where(AuditEvent.receipt_id == receipt.id, AuditEvent.event_type == "EXTRACTION_STARTED")
+    )
+
+
+def test_no_choice_uses_the_default_extractor(act_as, client, session, employee, monkeypatch):
+    monkeypatch.setattr(settings, "extractor", "mock")
+    act_as(employee)
+
+    assert post_with_extractor(client, session, None).status_code == 303
+
+    assert started_detail(session) == {"extractor": "mock"}
+
+
+@pytest.mark.parametrize("blank", ["", "   "])
+def test_a_blank_choice_uses_the_default_extractor(act_as, client, session, employee, blank):
+    act_as(employee)
+    assert post_with_extractor(client, session, blank).status_code == 303
+    assert started_detail(session) == {"extractor": settings.extractor}
+
+
+def test_mock_can_be_chosen_explicitly(act_as, client, session, employee):
+    act_as(employee)
+    assert post_with_extractor(client, session, "mock").status_code == 303
+    assert started_detail(session) == {"extractor": "mock"}
+    assert session.scalar(select(Receipt)).status is S.REVIEW
+
+
+def test_live_cannot_be_chosen_without_a_key_and_nothing_is_stored(act_as, client, session, employee, upload_dir, monkeypatch):
+    monkeypatch.setattr(settings, "gemini_api_key", "")
+    act_as(employee)
+
+    response = post_with_extractor(client, session, "gemini")
+
+    assert response.status_code == 400
+    assert response.json() == {"detail": "That extractor is not available."}
+    assert count(session, Receipt) == 0
+    assert stored_files(upload_dir) == []
+
+
+@pytest.mark.parametrize("name", ["ollama", "LIVE", "live", "banana", "mock,gemini", "../mock"])
+def test_an_unknown_extractor_name_is_refused(act_as, client, session, employee, upload_dir, monkeypatch, name):
+    monkeypatch.setattr(settings, "gemini_api_key", "k")
+    act_as(employee)
+
+    assert post_with_extractor(client, session, name).status_code == 400
+    assert count(session, Receipt) == 0
+    assert stored_files(upload_dir) == []
+
+
+def test_a_browser_that_sends_a_bad_choice_gets_the_upload_page_with_the_problem(act_as, client, session, employee, monkeypatch):
+    monkeypatch.setattr(settings, "gemini_api_key", "")
+    act_as(employee)
+
+    response = post_with_extractor(client, session, "gemini", accept="text/html")
+
+    assert response.status_code == 400
+    assert "That extractor is not available." in response.text
+    assert 'name="extractor"' in response.text
+    assert count(session, Receipt) == 0
+
+
+def test_live_is_built_and_recorded_when_chosen(act_as, client, session, employee, monkeypatch):
+    from app.services import workflow
+    from app.services.extractors.mock import MockExtractor
+
+    asked = []
+
+    def fake_get_extractor(name=None):
+        asked.append(name)
+        return MockExtractor(delay_seconds=0, fail=False)  # stands in for the live one: no network in tests
+
+    monkeypatch.setattr(settings, "gemini_api_key", "k")
+    monkeypatch.setattr(workflow, "get_extractor", fake_get_extractor)
+    act_as(employee)
+
+    assert post_with_extractor(client, session, "gemini").status_code == 303
+
+    assert asked == ["gemini"]
+    assert started_detail(session) == {"extractor": "gemini"}
+    assert session.scalar(select(Receipt)).status is S.REVIEW
+
+
+def test_a_live_failure_stores_its_code_and_message_and_the_retry_uses_live_again(act_as, client, session, employee, monkeypatch):
+    from app.services import workflow
+    from app.services.extractors.base import ExtractionError
+    from app.services.extractors.mock import MockExtractor
+
+    asked = []
+    calls = {"n": 0}
+
+    def fake_get_extractor(name=None):
+        asked.append(name)
+        calls["n"] += 1
+        if calls["n"] == 1:
+            class Busy:
+                def extract(self, file_path, categories):
+                    raise ExtractionError("The selected live reader service is busy.", code="rate_limited")
+
+            return Busy()
+        return MockExtractor(delay_seconds=0, fail=False)
+
+    monkeypatch.setattr(settings, "gemini_api_key", "k")
+    monkeypatch.setattr(settings, "extractor", "mock")
+    monkeypatch.setattr(workflow, "get_extractor", fake_get_extractor)
+    act_as(employee)
+    post_with_extractor(client, session, "gemini")
+    receipt = session.scalar(select(Receipt))
+    assert receipt.status is S.FAILED
+    assert receipt.failure_reason == "The selected live reader service is busy."
+    failed = session.scalars(select(AuditEvent).where(AuditEvent.event_type == "EXTRACTION_FAILED")).one()
+    assert failed.detail["code"] == "rate_limited"
+
+    client.post(f"/receipts/{receipt.id}/retry", follow_redirects=False)
+    session.expire_all()
+
+    assert asked == ["gemini", "gemini"]  # the retry went to the extractor chosen at upload, not the default
+    assert receipt.status is S.REVIEW

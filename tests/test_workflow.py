@@ -562,7 +562,7 @@ def test_an_extraction_error_message_is_stored_for_the_employee(session, owner, 
     assert (failed.event_type, failed.from_status, failed.to_status, failed.actor_id) == (
         "EXTRACTION_FAILED", "PROCESSING", "FAILED", None
     )
-    assert failed.detail == {"reason": "The photo is too blurry", "kind": "extraction_error"}
+    assert failed.detail == {"reason": "The photo is too blurry", "kind": "extraction_error", "code": "failed"}
 
 
 def test_the_mock_failure_flag_ends_in_failed(session, owner, uploads, session_factory):
@@ -593,8 +593,11 @@ def test_an_unexpected_error_gets_a_generic_reason_and_is_logged(session, owner,
     assert "secret internal detail" in caplog.text  # the real error is in the logs
 
 
-def test_the_ollama_setting_ends_in_failed_not_stuck_in_processing(session, owner, uploads, session_factory, monkeypatch):
-    monkeypatch.setattr(settings, "extractor", "ollama")  # get_extractor() raises NotImplementedError
+def test_an_extractor_that_cannot_be_built_ends_in_failed_not_stuck_in_processing(
+    session, owner, uploads, session_factory, monkeypatch
+):
+    monkeypatch.setattr(settings, "extractor", "gemini")
+    monkeypatch.setattr(settings, "gemini_api_key", "")  # get_extractor() raises ValueError: no key
     receipt = make_uploaded_receipt(session, owner, uploads)
 
     process_receipt(receipt.id, session_factory=session_factory)
@@ -770,3 +773,107 @@ def test_totals_difference_works_on_plain_numbers():
     assert workflow.totals_difference(2000, None, [1000, 500]) == {
         "line_items_plus_tax_cents": 1500, "total_cents": 2000, "difference_cents": 500,
     }
+
+
+# --- which extractor, and why it failed (module 9) ---------------------------------------------------
+
+
+class NamedExtractors:
+    """Replaces workflow.get_extractor: remembers the names asked for and hands out a chosen extractor."""
+
+    def __init__(self, by_name):
+        self.by_name = by_name
+        self.asked = []
+
+    def __call__(self, name=None):
+        self.asked.append(name)
+        return self.by_name[name]
+
+
+def test_the_chosen_extractor_is_built_and_recorded(session, owner, uploads, session_factory, monkeypatch):
+    names = NamedExtractors({"gemini": MockExtractor(delay_seconds=0, fail=False)})
+    monkeypatch.setattr(workflow, "get_extractor", names)
+    receipt = make_uploaded_receipt(session, owner, uploads)
+
+    process_receipt(receipt.id, session_factory=session_factory, extractor_name="gemini")
+
+    session.expire_all()
+    assert receipt.status is S.REVIEW
+    assert names.asked == ["gemini"]
+    events = audit_events(session, receipt)
+    assert events[0].detail == {"extractor": "gemini"}  # EXTRACTION_STARTED
+    assert events[-1].detail["extractor"] == "gemini"  # EXTRACTION_SUCCEEDED
+
+
+def test_without_a_choice_the_default_extractor_is_used(session, owner, uploads, session_factory, monkeypatch):
+    monkeypatch.setattr(settings, "extractor", "mock")
+    names = NamedExtractors({"mock": MockExtractor(delay_seconds=0, fail=False)})
+    monkeypatch.setattr(workflow, "get_extractor", names)
+    receipt = make_uploaded_receipt(session, owner, uploads)
+
+    process_receipt(receipt.id, session_factory=session_factory)
+
+    session.expire_all()
+    assert names.asked == ["mock"]
+    assert audit_events(session, receipt)[0].detail == {"extractor": "mock"}
+
+
+def test_a_retry_uses_the_extractor_of_the_attempt_that_failed(session, owner, uploads, session_factory, monkeypatch):
+    names = NamedExtractors({"gemini": RaisingExtractor(ExtractionError("busy", code="rate_limited"))})
+    monkeypatch.setattr(workflow, "get_extractor", names)
+    monkeypatch.setattr(settings, "extractor", "mock")  # the default differs from the choice, on purpose
+    receipt = make_uploaded_receipt(session, owner, uploads)
+    process_receipt(receipt.id, session_factory=session_factory, extractor_name="gemini")
+    session.expire_all()
+    assert receipt.status is S.FAILED
+
+    retry(session, receipt, owner)
+    session.commit()
+    retry_started = audit_events(session, receipt)[-1]
+    assert retry_started.event_type == "EXTRACTION_STARTED"
+    assert retry_started.detail == {"extractor": "gemini"}
+
+    names.by_name["gemini"] = MockExtractor(delay_seconds=0, fail=False)
+    process_receipt(receipt.id, session_factory=session_factory)  # a retry passes no name
+
+    session.expire_all()
+    assert receipt.status is S.REVIEW
+    assert names.asked == ["gemini", "gemini"]
+
+
+def test_the_newest_extraction_started_event_decides(session, owner, uploads):
+    receipt = make_uploaded_receipt(session, owner, uploads)
+    assert workflow.extractor_name_for(session, receipt) == settings.extractor  # no event yet: the default
+    transition(session, receipt, S.PROCESSING, None, {"extractor": "gemini"})
+    transition(session, receipt, S.FAILED, None, {"reason": "x", "kind": "extraction_error"})
+    transition(session, receipt, S.PROCESSING, owner, {"extractor": "mock"})
+    assert workflow.extractor_name_for(session, receipt) == "mock"
+
+
+def test_an_extraction_error_code_is_recorded_in_the_failure_event(session, owner, uploads, session_factory):
+    receipt = make_uploaded_receipt(session, owner, uploads)
+    error = ExtractionError("The selected live reader service is busy.", code="rate_limited")
+
+    process_receipt(receipt.id, extractor=RaisingExtractor(error), session_factory=session_factory)
+
+    session.expire_all()
+    failed = audit_events(session, receipt)[-1]
+    assert failed.detail == {"reason": "The selected live reader service is busy.", "kind": "extraction_error", "code": "rate_limited"}
+
+
+def test_an_extraction_error_without_a_code_is_recorded_as_failed(session, owner, uploads, session_factory):
+    receipt = make_uploaded_receipt(session, owner, uploads)
+
+    process_receipt(receipt.id, extractor=RaisingExtractor(ExtractionError("plain")), session_factory=session_factory)
+
+    session.expire_all()
+    assert audit_events(session, receipt)[-1].detail == {"reason": "plain", "kind": "extraction_error", "code": "failed"}
+
+
+def test_an_unexpected_error_has_no_code(session, owner, uploads, session_factory):
+    receipt = make_uploaded_receipt(session, owner, uploads)
+
+    process_receipt(receipt.id, extractor=RaisingExtractor(RuntimeError("x")), session_factory=session_factory)
+
+    session.expire_all()
+    assert audit_events(session, receipt)[-1].detail == {"reason": GENERIC_FAILURE_REASON, "kind": "unexpected"}

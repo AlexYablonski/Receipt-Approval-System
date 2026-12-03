@@ -265,12 +265,28 @@ def register_upload(
 # --- moves made by the employee ----------------------------------------------
 
 
+def extractor_name_for(session: Session, receipt: Receipt) -> str:
+    """The extractor this receipt was last started with: the `extractor` in its newest EXTRACTION_STARTED event
+    (module 9, M9-3). Nothing is stored on the receipt itself. A receipt with no such event uses the default."""
+    events = session.scalars(
+        select(AuditEvent)
+        .where(AuditEvent.receipt_id == receipt.id, AuditEvent.event_type == EventType.EXTRACTION_STARTED)
+        .order_by(AuditEvent.id.desc())
+    )
+    for event in events:
+        name = (event.detail or {}).get("extractor")
+        if name:
+            return name
+    return settings.extractor
+
+
 def retry(session: Session, receipt: Receipt, actor: User | None) -> None:
-    """FAILED -> PROCESSING. The caller commits, then starts process_receipt (a background task)."""
+    """FAILED -> PROCESSING. The caller commits, then starts process_receipt (a background task). The retry
+    uses the same extractor as the attempt that failed."""
     _require_status(receipt, ReceiptStatus.FAILED)
     _check_move(receipt, ReceiptStatus.PROCESSING, actor)
     receipt.failure_reason = None  # the audit history keeps the old reason
-    transition(session, receipt, ReceiptStatus.PROCESSING, actor, {"extractor": settings.extractor})
+    transition(session, receipt, ReceiptStatus.PROCESSING, actor, {"extractor": extractor_name_for(session, receipt)})
 
 
 def choose_manual_entry(session: Session, receipt: Receipt, actor: User | None) -> None:
@@ -415,11 +431,14 @@ def _apply_extraction_result(session: Session, receipt: Receipt, result: Extract
         )
 
 
-def _record_failure(session: Session, receipt_id: int, reason: str, kind: str) -> None:
+def _record_failure(session: Session, receipt_id: int, reason: str, kind: str, code: str | None = None) -> None:
     session.rollback()  # discard anything half-written, which also makes the session usable again
     receipt = session.get(Receipt, receipt_id)
     receipt.failure_reason = reason
-    transition(session, receipt, ReceiptStatus.FAILED, None, {"reason": reason, "kind": kind})
+    detail = {"reason": reason, "kind": kind}
+    if code is not None:
+        detail["code"] = code  # why it failed in a form a script can read (see ExtractionError)
+    transition(session, receipt, ReceiptStatus.FAILED, None, detail)
     session.commit()
 
 
@@ -427,9 +446,12 @@ def process_receipt(
     receipt_id: int,
     extractor: Extractor | None = None,
     session_factory: Callable[[], Session] = SessionLocal,
+    extractor_name: str | None = None,
 ) -> None:
     """Run the extractor for one receipt. Meant to run as a background task, after the request has
     finished, so it opens its own session. `extractor` and `session_factory` can be passed in by tests.
+    `extractor_name` is the upload page's choice ("mock" or "gemini"); without it the receipt's last
+    extractor is used (a retry), or the EXTRACTOR default (see extractor_name_for).
 
     The receipt must be UPLOADED (first run) or PROCESSING (after retry() was committed); anything else
     is logged and left alone. Commits: (1) PROCESSING + audit event, so the UI shows it; then either
@@ -443,17 +465,18 @@ def process_receipt(
         if receipt is None:
             logger.error("process_receipt: receipt %s does not exist", receipt_id)
             return
+        name = extractor_name or extractor_name_for(session, receipt)
         if receipt.status == ReceiptStatus.UPLOADED:
-            transition(session, receipt, ReceiptStatus.PROCESSING, None, {"extractor": settings.extractor})
+            transition(session, receipt, ReceiptStatus.PROCESSING, None, {"extractor": name})
             session.commit()
         elif receipt.status != ReceiptStatus.PROCESSING:
             logger.warning("process_receipt: receipt %s is %s, nothing to do", receipt_id, receipt.status)
             return
 
         try:
-            # Inside the try so that a failure to build the extractor (for example EXTRACTOR=ollama before
-            # module 9) also ends in FAILED instead of leaving the receipt in PROCESSING.
-            active = extractor if extractor is not None else get_extractor()
+            # Inside the try so that a failure to build the extractor (for example the live one without a key)
+            # also ends in FAILED instead of leaving the receipt in PROCESSING.
+            active = extractor if extractor is not None else get_extractor(name)
             categories = list(session.scalars(select(Category.name).order_by(Category.id)))
             result = active.extract(settings.upload_dir / receipt.generated_filename, categories)
             _apply_extraction_result(session, receipt, result)
@@ -462,12 +485,12 @@ def process_receipt(
                 receipt,
                 ReceiptStatus.REVIEW,
                 None,
-                {"extractor": settings.extractor, "line_item_count": len(result.line_items)},
+                {"extractor": name, "line_item_count": len(result.line_items)},
             )
             session.commit()
         except ExtractionError as error:
             # Extractor messages are written to be shown to the employee.
-            _record_failure(session, receipt_id, str(error) or GENERIC_FAILURE_REASON, "extraction_error")
+            _record_failure(session, receipt_id, str(error) or GENERIC_FAILURE_REASON, "extraction_error", error.code)
         except Exception:  # not BaseException, so shutdown signals still work
             logger.exception("Extraction failed unexpectedly for receipt %s", receipt_id)
             _record_failure(session, receipt_id, GENERIC_FAILURE_REASON, "unexpected")
