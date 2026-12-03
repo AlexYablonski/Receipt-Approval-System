@@ -1,0 +1,346 @@
+{
+  "blurry.png": {
+    "merchant": "Daily Grind Coffee",
+    "purchase_date": "2026-01-23",
+    "currency": "USD",
+    "total_cents": 891,
+    "tax_cents": 66,
+    "line_items_cents": [
+      475,
+      350
+    ],
+    "must": [
+      "total_cents"
+    ],
+    "notes": "out-of-focus photo"
+  },
+  "corporate_invoice_vat.png": {
+    "merchant": "Northwind Consulting GmbH",
+    "purchase_date": "2026-05-20",
+    "currency": "EUR",
+    "total_cents": 127330,
+    "tax_cents": 20330,
+    "line_items_cents": [
+      95000,
+      12000
+    ],
+    "must": [
+      "merchant",
+      "purchase_date",
+      "currency",
+      "total_cents",
+      "tax_cents",
+      "line_items_cents"
+    ]
+  },
+  "discount_line.png": {
+    "merchant": "Westside Outfitters",
+    "purchase_date": "2026-11-27",
+    "currency": "USD",
+    "total_cents": 11124,
+    "tax_cents": 824,
+    "line_items_cents": [
+      8900,
+      2400
+    ],
+    "must": [
+      "merchant",
+      "currency",
+      "total_cents"
+    ],
+    "notes": "a negative discount line, which the app does not model (items + tax will not match the total)",
+    "totals_mismatch": true
+  },
+  "faded_thermal.png": {
+    "merchant": "Pine Valley Pharmacy",
+    "purchase_date": "2026-04-27",
+    "currency": "USD",
+    "total_cents": 1302,
+    "tax_cents": 74,
+    "line_items_cents": [
+      429,
+      799
+    ],
+    "must": [
+      "total_cents",
+      "currency"
+    ],
+    "notes": "pale ink and speckle, like old thermal paper"
+  },
+  "french_eur_comma.png": {
+    "merchant": "Boulangerie du Marché",
+    "purchase_date": "2026-03-14",
+    "currency": "EUR",
+    "total_cents": 1255,
+    "tax_cents": 65,
+    "line_items_cents": [
+      120,
+      220,
+      850
+    ],
+    "must": [
+      "merchant",
+      "purchase_date",
+      "currency",
+      "total_cents",
+      "tax_cents",
+      "line_items_cents"
+    ]
+  },
+  "fuel.png": {
+    "merchant": "Roadway Fuel Stop",
+    "purchase_date": "2026-08-19",
+    "currency": "USD",
+    "total_cents": 4018,
+    "tax_cents": null,
+    "line_items_cents": [
+      4018
+    ],
+    "must": [
+      "merchant",
+      "purchase_date",
+      "currency",
+      "total_cents",
+      "tax_cents",
+      "line_items_cents"
+    ]
+  },
+  "gbp_vat_included.png": {
+    "merchant": "The Corner Bookshop",
+    "purchase_date": "2026-11-05",
+    "currency": "GBP",
+    "total_cents": 1674,
+    "tax_cents": 279,
+    "line_items_cents": [
+      899,
+      450,
+      325
+    ],
+    "must": [
+      "merchant",
+      "currency",
+      "total_cents"
+    ],
+    "notes": "VAT is already inside the total, so items + tax is larger than the total (a totals mismatch)",
+    "totals_mismatch": true
+  },
+  "german_ambiguous_date.png": {
+    "merchant": "Bäckerei Sonnenschein",
+    "purchase_date": "2026-04-03",
+    "currency": "EUR",
+    "total_cents": 792,
+    "tax_cents": 52,
+    "line_items_cents": [
+      270,
+      180,
+      290
+    ],
+    "must": [
+      "currency",
+      "total_cents",
+      "purchase_date"
+    ],
+    "notes": "03.04.2026 is 3 April in Germany; the date score should be lowered",
+    "ambiguous_date": true
+  },
+  "hotel_multinight.png": {
+    "merchant": "Lakeside Inn",
+    "purchase_date": "2026-07-11",
+    "currency": "USD",
+    "total_cents": 51072,
+    "tax_cents": 5472,
+    "line_items_cents": [
+      38700,
+      2400,
+      4500
+    ],
+    "must": [
+      "merchant",
+      "currency",
+      "total_cents",
+      "tax_cents"
+    ],
+    "notes": "the stay spans several dates (the check-out date is the purchase date used here)"
+  },
+  "long_thermal.png": {
+    "merchant": "Greenway Grocery",
+    "purchase_date": "2026-09-05",
+    "currency": "USD",
+    "total_cents": 29875,
+    "tax_cents": 1954,
+    "line_items_cents": [
+      985,
+      976,
+      561,
+      974,
+      288,
+      586,
+      195,
+      409,
+      191,
+      928,
+      708,
+      1086,
+      768,
+      737,
+      950,
+      163,
+      135,
+      999,
+      713,
+      895,
+      433,
+      704,
+      630,
+      754,
+      610,
+      777,
+      567,
+      515,
+      1053,
+      823,
+      421,
+      624,
+      129,
+      675,
+      509,
+      965,
+      494,
+      1080,
+      966,
+      317,
+      1048,
+      580
+    ],
+    "must": [
+      "merchant",
+      "currency",
+      "total_cents"
+    ],
+    "notes": "a very long roll: 42 items, about 2,000 pixels tall"
+  },
+  "near_duplicate_of_retail_tax.jpg": {
+    "merchant": "Maple Street Hardware",
+    "purchase_date": "2026-02-11",
+    "currency": "USD",
+    "total_cents": 3183,
+    "tax_cents": 236,
+    "line_items_cents": [
+      1299,
+      649,
+      999
+    ],
+    "must": [
+      "merchant",
+      "purchase_date",
+      "currency",
+      "total_cents",
+      "tax_cents",
+      "line_items_cents"
+    ],
+    "notes": "the same receipt as retail_tax.png, re-saved and cropped"
+  },
+  "not_a_receipt.png": {
+    "expect_failure": true,
+    "must": [],
+    "notes": "a mountain drawing, not a receipt"
+  },
+  "phone_photo_rotated.jpg": {
+    "merchant": "Riverside Bistro",
+    "purchase_date": "2026-10-17",
+    "currency": "USD",
+    "total_cents": 2646,
+    "tax_cents": 196,
+    "line_items_cents": [
+      1800,
+      650
+    ],
+    "must": [
+      "merchant",
+      "purchase_date",
+      "currency",
+      "total_cents",
+      "tax_cents",
+      "line_items_cents"
+    ],
+    "notes": "saved sideways with an EXIF orientation tag, like a phone photo"
+  },
+  "restaurant_tip.png": {
+    "merchant": "Harbor Grill",
+    "purchase_date": "2026-06-02",
+    "currency": "USD",
+    "total_cents": 3443,
+    "tax_cents": 218,
+    "line_items_cents": [
+      1450,
+      975,
+      300
+    ],
+    "must": [
+      "merchant",
+      "purchase_date",
+      "currency",
+      "total_cents",
+      "tax_cents"
+    ],
+    "notes": "the tip makes items + tax smaller than the total on purpose (a totals mismatch)",
+    "totals_mismatch": true
+  },
+  "retail_tax.png": {
+    "merchant": "Maple Street Hardware",
+    "purchase_date": "2026-02-11",
+    "currency": "USD",
+    "total_cents": 3183,
+    "tax_cents": 236,
+    "line_items_cents": [
+      1299,
+      649,
+      999
+    ],
+    "must": [
+      "merchant",
+      "purchase_date",
+      "currency",
+      "total_cents",
+      "tax_cents",
+      "line_items_cents"
+    ]
+  },
+  "taxi_gbp.png": {
+    "merchant": "City Cab Co.",
+    "purchase_date": "2026-09-21",
+    "currency": "GBP",
+    "total_cents": 2010,
+    "tax_cents": null,
+    "line_items_cents": [
+      1860,
+      150
+    ],
+    "must": [
+      "merchant",
+      "purchase_date",
+      "currency",
+      "total_cents",
+      "tax_cents",
+      "line_items_cents"
+    ]
+  },
+  "total_only.png": {
+    "merchant": "Corner Newsstand",
+    "purchase_date": "2026-10-03",
+    "currency": "USD",
+    "total_cents": 675,
+    "tax_cents": null,
+    "line_items_cents": [
+      675
+    ],
+    "must": [
+      "merchant",
+      "purchase_date",
+      "currency",
+      "total_cents",
+      "line_items_cents"
+    ],
+    "notes": "no line items printed: the extractor builds one item equal to the total"
+  }
+}
