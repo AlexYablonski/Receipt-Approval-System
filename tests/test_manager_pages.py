@@ -543,3 +543,9 @@ def test_approve_is_green_and_reject_red_with_colours_that_do_not_change_with_th
     assert "#1a7f4b" in approve and "#c0392b" in reject
     assert "var(" not in approve and "var(" not in reject  # fixed colours, not the theme's variables
     assert ".receipt-form textarea.invalid" in css  # the comment box can be marked red like the amount fields
+
+
+def test_the_manager_sidebar_does_not_show_the_extractor(act_as, client, manager):
+    act_as(manager)
+
+    assert "Extractor:" not in client.get("/").text

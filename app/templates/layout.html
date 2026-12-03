@@ -34,7 +34,7 @@
     {% endif %}
     <form method="post" action="/logout"><button type="submit" class="linklike">Log out</button></form>
     <button type="button" class="theme-toggle" data-theme-toggle>Light mode</button>
-    <div class="meta">Extractor: {{ app_settings.extractor }} &middot; <a href="/health">health</a></div>
+    <div class="meta"><a href="/health">health</a></div>
   </nav>
   <main class="content">
     {% for flash in flashes %}

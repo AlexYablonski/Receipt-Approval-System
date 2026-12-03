@@ -846,3 +846,55 @@ def test_the_form_column_is_narrower_than_the_preview_in_both_views(client):
     assert ".detail { display: grid; grid-template-columns: minmax(14rem, 1fr) minmax(12.4rem, 0.53fr);" in css
     # the line-item boxes shrink with the column instead of running out of it
     assert 'table.line-items input[name="item_category"] { width: 100%;' in css and "table.line-items { width: 100%; }" in css
+
+
+# --- the extractor choice and the live-extractor notes on the upload page (module 9) -------------------
+
+
+def test_the_upload_page_offers_only_mock_without_a_key(act_as, client, employee, monkeypatch):
+    monkeypatch.setattr(settings, "gemini_api_key", "")
+    act_as(employee)
+
+    page = client.get("/receipts/new").text
+
+    assert 'name="extractor"' in page
+    assert '<option value="mock" selected>' in page
+    assert 'value="gemini"' not in page
+
+
+def test_the_upload_page_offers_live_when_a_key_is_set_and_hides_the_google_note_for_mock(act_as, client, employee, monkeypatch):
+    monkeypatch.setattr(settings, "gemini_api_key", "k")
+    monkeypatch.setattr(settings, "extractor", "mock")
+    act_as(employee)
+
+    page = " ".join(client.get("/receipts/new").text.split())  # the note wraps across lines in the template
+
+    assert '<option value="gemini">' in page and '<option value="mock" selected>' in page
+    assert 'id="live-note" hidden' in page  # hidden until Live is picked (a one-line script shows it)
+    assert "document.getElementById('live-note').hidden = this.value !== 'gemini'" in page  # the show/hide wiring
+    assert "sends the receipt image to Google" in page
+    assert "Very long or faded receipts may be read incompletely" in page
+
+
+def test_the_google_note_is_shown_when_live_is_the_default(act_as, client, employee, monkeypatch):
+    monkeypatch.setattr(settings, "gemini_api_key", "k")
+    monkeypatch.setattr(settings, "extractor", "gemini")
+    act_as(employee)
+
+    page = client.get("/receipts/new").text
+
+    assert '<option value="gemini" selected>' in page
+    assert 'id="live-note" hidden' not in page
+
+
+def test_the_picker_names_the_gemini_model_and_the_sidebar_no_longer_shows_the_extractor(act_as, client, employee, monkeypatch):
+    monkeypatch.setattr(settings, "gemini_api_key", "k")
+    monkeypatch.setattr(settings, "gemini_model", "some-model-name")
+    act_as(employee)
+
+    upload_page = client.get("/receipts/new").text
+    table_page = client.get("/").text
+
+    assert ">Gemini (some-model-name)</option>" in upload_page
+    assert "Extractor:" not in upload_page and "Extractor:" not in table_page
+    assert 'href="/health"' in table_page  # the health link stays
