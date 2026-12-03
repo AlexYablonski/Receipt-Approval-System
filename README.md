@@ -2,7 +2,7 @@
 
 A lightweight web app where employees upload receipts, AI extracts the data, the employee reviews and submits, and a manager approves or rejects.
 
-> Work in progress. So far: scaffolding, the database schema, the extractor interface with a mock extractor, the status workflow, receipt upload and storage, login with demo users, the employee pages and the manager pages. The live Ollama extractor comes next.
+> Work in progress. So far: scaffolding, the database schema, the extractor interface with a mock extractor, the status workflow, receipt upload and storage, login with demo users, the employee pages and the manager pages. The live extractor (Google Gemini) is built and tested against a simulated service; the remaining modules come next.
 
 ## Requirements
 
@@ -35,7 +35,10 @@ Settings come from environment variables. For local use, copy `.env.example` to 
 
 | Variable | Values | Default |
 | --- | --- | --- |
-| `EXTRACTOR` | `mock`, `ollama` | `mock` |
+| `EXTRACTOR` | `mock`, `gemini` (the default reader; the upload page can pick one per upload) | `mock` |
+| `GEMINI_API_KEY` | your Google AI Studio key. Required when `EXTRACTOR=gemini`; with it set, the upload page also offers Gemini. Keep it in the environment, never in a committed file | empty |
+| `GEMINI_MODEL` | the Gemini model name used by the live extractor | `gemini-3.5-flash-lite` |
+| `GEMINI_TIMEOUT_SECONDS` | how long to wait for Gemini's answer, above 0 | `60` |
 | `DATABASE_URL` | a SQLAlchemy database URL (SQLite) | `sqlite:///data/app.db` |
 | `MOCK_DELAY_SECONDS` | seconds the mock extractor waits, 0 or more (only used when `EXTRACTOR=mock`) | `4` |
 | `MOCK_FAIL` | `true` makes every mock extraction fail (only used when `EXTRACTOR=mock`) | `false` |
@@ -45,7 +48,21 @@ Settings come from environment variables. For local use, copy `.env.example` to 
 | `DEMO_EMPLOYEE_EMAIL`, `DEMO_EMPLOYEE_PASSWORD` | the demo employee account (see [Login and users](#login-and-users)) | `demo-employee@example.com`, `demo-employee-password` |
 | `DEMO_MANAGER_EMAIL`, `DEMO_MANAGER_PASSWORD` | the demo manager account | `demo-manager@example.com`, `demo-manager-password` |
 
-An invalid `EXTRACTOR`, a negative `MOCK_DELAY_SECONDS`, a `MAX_UPLOAD_BYTES` or `SESSION_MAX_AGE_SECONDS` below 1, or a blank `DEMO_*` value stops the app at startup. Relative paths (`DATABASE_URL`, `UPLOAD_DIR`) are relative to where the app starts. There is deliberately no setting for the login cookie's signing key (see [Login and users](#login-and-users)).
+An invalid `EXTRACTOR`, `EXTRACTOR=gemini` with no `GEMINI_API_KEY`, a `GEMINI_TIMEOUT_SECONDS` of 0 or less, a negative `MOCK_DELAY_SECONDS`, a `MAX_UPLOAD_BYTES` or `SESSION_MAX_AGE_SECONDS` below 1, or a blank `DEMO_*` value stops the app at startup. Relative paths (`DATABASE_URL`, `UPLOAD_DIR`) are relative to where the app starts. There is deliberately no setting for the login cookie's signing key (see [Login and users](#login-and-users)).
+
+### Using the Gemini extractor
+
+Without a key the app offers only the Mock reader. To switch Gemini on:
+
+1. Create a free key in [Google AI Studio](https://aistudio.google.com/apikey).
+2. In the repo folder (next to `docker-compose.yml`) create a file named `.env` (it is git-ignored) containing the line below, with no quotes and no spaces around `=`:
+
+```
+GEMINI_API_KEY=your-key
+```
+
+3. Restart: Docker needs `docker compose up --build` (or `docker compose up -d --force-recreate`), because the key is read when the container starts. Without Docker, set it in the same Command Prompt before starting the app: `set GEMINI_API_KEY=your-key`.
+4. On **Upload New Receipt**, the **Reader** list now also shows "Gemini (model name)". Pick it for that upload. To make Gemini the default for every upload, also add `EXTRACTOR=gemini` to `.env`.
 
 ## Database
 
@@ -61,9 +78,15 @@ Tables: `users`, `categories` (the company's cost categories; the first migratio
 Extractors read an uploaded file and return its data through one interface (`app/services/extractors/base.py`): `extract(file_path, categories)`. The result holds the merchant, date, total, currency, tax, line items (amount and guessed category) and per-field confidence. They never touch the database and raise `ExtractionError` on failure.
 
 - **Mock (default).** It does not read the receipt; it invents one from the file's SHA-256, so the same file always gives the same result, and waits `MOCK_DELAY_SECONDS` to imitate a slow AI call. `MOCK_FAIL=true` makes every extraction fail.
-- **Ollama.** Planned, for live extraction with a local model. `EXTRACTOR=ollama` is accepted but not built yet.
+- **Gemini (the live extractor).** The value is `gemini` rather than `live` because other live readers may be added later; each would get its own name. `app/services/extractors/live.py` sends the image to the Gemini API with a plain `httpx` call (no vendor SDK) and asks for JSON that follows a fixed schema, with the company's categories as the only allowed category values. Temperature is 0. The key travels in a header, never in the URL. To use it, see [Using the Gemini extractor](#using-the-gemini-extractor). The upload page's Reader list names the model, for example "Gemini (gemini-3.5-flash-lite)". The choice is stored in the `EXTRACTION_STARTED` audit event (no extra column), and a retry reuses the extractor of the newest such event.
+  - **Why Gemini.** The options were a local model (Ollama), a paid API and a hosted free tier. A local model needs a large download and a capable machine for a reviewer; a paid API needs a card. Gemini's free tier needs only a key and reads images well, so a reviewer can run it in a few minutes. The cost is privacy: see below.
+  - **Privacy.** On the free tier Google may use what it receives to improve its products. The upload page says so when Gemini is chosen. Only upload receipts you are happy to share. The test receipts in `tests/receipts/` are fully invented.
+  - **Rate limits.** The free tier for this model allows about 15 requests a minute, 250,000 tokens a minute and 500 requests a day. One receipt is one request, so normal use is far inside that. The extractor makes one call at a time and does not retry by itself; a busy service becomes a failed receipt the employee can retry.
+  - **Failures.** Four codes are stored in the failure event and shown with fixed messages: `rate_limited`, `unavailable`, `timeout` and `unusable` (the answer could not be used, or nothing readable was found). The real cause is written to the server log, not shown to the employee.
+  - **What the code does to the answer.** Amounts that cannot be parsed become empty, items that cannot be parsed are dropped, and category names are matched to the company list ignoring case. The only repair is for a receipt with no line items: one item equal to the total minus tax is built. Receipt text is treated as data in the prompt, never as instructions. Images are rotated upright (EXIF), flattened to RGB and re-encoded in memory; the stored file is never changed.
 - **Totals.** The contract assumes at least one line item and that line items plus tax equal the total. The mock always satisfies this; real receipts can break it (see Future improvements).
 - **Confidence scores** are a dictionary of 0 to 1 scores (per field, plus one per line item), stored as-is in `receipts.confidence`.
+  - **The live extractor's scores are rules, not probabilities.** Gemini does not report how sure it is, so the code scores each field: 0.9 for present and well-formed, 0.8 for a category in the company list, 0.5 when something does not add up or was built by the code, 0.3 for a very likely mistake (a date in the future, tax larger than the total) and 0 when nothing was read. A date printed with day and month both 12 or less and different (03/04) is ambiguous and scores 0.5. A totals mismatch lowers the total and the item amounts to 0.5. Use them to decide where to look first, not as a measured error rate.
 
 ## Status workflow
 
@@ -176,6 +199,16 @@ Design notes and limitations:
 pytest
 ```
 
+The live extractor's tests use a simulated Gemini service, so they need no key or network. `tests/receipts/` holds 17 invented receipts (blurry, faded, rotated phone photo, a very long roll, euro with commas, a total-only slip, a not-a-receipt image and others) with a `ground_truth.json`; `python scripts/make_synthetic_receipts.py` redraws them. To check the real service, in the repo folder with the virtual environment active:
+
+```bat
+set GEMINI_API_KEY=your-key
+set GEMINI_LIVE=1
+pytest tests\test_live_real.py -s
+```
+
+This spends 17 free-tier requests, keeps at least 3 seconds between call starts and retries a busy (503) answer twice, and prints what was read for each receipt. `scripts/gemini_smoke_test.py` is a one-off check of the endpoint and rate limits.
+
 ## Troubleshooting
 
 - **Docker on Linux, permission errors on `./data`:** the container runs as uid 1000. This was tested on Docker Desktop for Windows. On Linux it works if your uid is 1000; otherwise change the owner of `data/` or set `user:` in `docker-compose.yml`. A wrong owner shows up as `unable to open database file` at startup.
@@ -188,6 +221,7 @@ _To be completed. Development log: `docs/AI_LOG.md`._
 
 ## Future improvements
 
+- **Check for new Gemini models automatically.** The model is pinned in `GEMINI_MODEL`, so a retired or better model is only noticed by hand. A scheduled job could list the models the API offers, compare against the pinned one and notify the developer.
 - **Stacked (multi-column) sorting.** Today sorting uses one column. Clicking a second column could keep the first as the tiebreak, with small numbers in the headers and a way to reset.
 - **Sign out after inactivity.** A login lasts a fixed 8 hours. An idle timeout needs a last-active time in the session, a new setting, and care that the 2-second row polling does not count as activity. An expired session also loses unsaved form edits.
 - **Warn before discarding unsaved edits.** Leaving an open form (another row, "Close Preview", the background, a sidebar link) drops typed edits silently. A dirty-form check with a prompt would prevent lost work.
