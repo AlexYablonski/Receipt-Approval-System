@@ -20,6 +20,8 @@ alembic==1.20.1
 pypdfium2==5.15.2
 Pillow==13.0.0
 
-# Testing (TestClient needs httpx)
-pytest==9.2.0
+# Live extractor (Gemini API calls); also used by the test client
 httpx==0.28.1
+
+# Testing
+pytest==9.2.0

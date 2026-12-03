@@ -4,9 +4,10 @@ import pytest
 from pydantic import ValidationError
 
 from app.config import Settings, settings
-from app.services.extractors import get_extractor
+from app.services.extractors import available_extractors, get_extractor
 from app.services.extractors import mock as mock_module
 from app.services.extractors.base import ExtractionError, ExtractionResult, Extractor
+from app.services.extractors.live import LiveExtractor
 from app.services.extractors.mock import MockExtractor
 
 CATEGORIES = ["Meals", "Travel", "Lodging", "Office supplies", "Other"]
@@ -128,10 +129,85 @@ def test_factory_passes_the_mock_settings_through(monkeypatch, tmp_path):
         get_extractor().extract(make_file(tmp_path, b"x"), CATEGORIES)
 
 
-def test_factory_ollama_is_not_built_yet(monkeypatch):
-    monkeypatch.setattr(settings, "extractor", "ollama")
-    with pytest.raises(NotImplementedError):
-        get_extractor()
+def test_factory_returns_the_live_extractor_with_its_settings(monkeypatch):
+    monkeypatch.setattr(settings, "gemini_api_key", " secret-key ")
+    monkeypatch.setattr(settings, "gemini_model", "some-model")
+    monkeypatch.setattr(settings, "gemini_timeout_seconds", 12.5)
+
+    extractor = get_extractor("gemini")
+
+    assert isinstance(extractor, LiveExtractor)
+    assert (extractor.api_key, extractor.model, extractor.read_timeout_seconds) == ("secret-key", "some-model", 12.5)
+
+
+def test_factory_live_without_a_key_raises(monkeypatch):
+    monkeypatch.setattr(settings, "gemini_api_key", "  ")
+    with pytest.raises(ValueError, match="GEMINI_API_KEY"):
+        get_extractor("gemini")
+
+
+def test_factory_name_wins_over_the_default(monkeypatch):
+    monkeypatch.setattr(settings, "extractor", "mock")
+    monkeypatch.setattr(settings, "gemini_api_key", "k")
+    assert isinstance(get_extractor("gemini"), LiveExtractor)
+    monkeypatch.setattr(settings, "extractor", "gemini")
+    assert isinstance(get_extractor("mock"), MockExtractor)
+    assert isinstance(get_extractor(), LiveExtractor)  # no name: the EXTRACTOR default
+
+
+def test_factory_rejects_an_unknown_name():
+    with pytest.raises(ValueError, match="Unknown extractor"):
+        get_extractor("ollama")
+
+
+def test_live_is_offered_only_when_a_key_is_set(monkeypatch):
+    monkeypatch.setattr(settings, "gemini_api_key", "")
+    assert available_extractors() == ["mock"]
+    monkeypatch.setattr(settings, "gemini_api_key", "   ")
+    assert available_extractors() == ["mock"]
+    monkeypatch.setattr(settings, "gemini_api_key", "k")
+    assert available_extractors() == ["mock", "gemini"]
+
+
+def test_extraction_error_carries_a_code_and_defaults_to_failed():
+    assert ExtractionError("boom").code == "failed"
+    assert str(ExtractionError("boom", code="timeout")) == "boom"
+    assert ExtractionError("boom", code="timeout").code == "timeout"
+
+
+def test_live_extractor_settings_defaults(monkeypatch):
+    for name in ("GEMINI_API_KEY", "GEMINI_MODEL", "GEMINI_TIMEOUT_SECONDS", "EXTRACTOR"):
+        monkeypatch.delenv(name, raising=False)
+    fresh = Settings(_env_file=None)
+    assert fresh.extractor == "mock"
+    assert fresh.gemini_api_key == ""
+    assert fresh.gemini_model == "gemini-3.5-flash-lite"
+    assert fresh.gemini_timeout_seconds == 60.0
+
+
+def test_the_live_extractor_setting_without_a_key_stops_startup(monkeypatch):
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    with pytest.raises(ValidationError, match="GEMINI_API_KEY"):
+        Settings(_env_file=None, extractor="gemini")
+    with pytest.raises(ValidationError, match="GEMINI_API_KEY"):
+        Settings(_env_file=None, extractor="gemini", gemini_api_key="   ")
+
+
+def test_the_live_extractor_setting_with_a_key_is_accepted(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "k")
+    assert Settings(_env_file=None, extractor="gemini").extractor == "gemini"
+
+
+def test_ollama_is_no_longer_a_valid_extractor_setting():
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, extractor="ollama")
+
+
+@pytest.mark.parametrize("value", ["0", "-5", "abc"])
+def test_a_bad_gemini_timeout_stops_startup(monkeypatch, value):
+    monkeypatch.setenv("GEMINI_TIMEOUT_SECONDS", value)
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None)
 
 
 def test_mock_settings_defaults(monkeypatch):

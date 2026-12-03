@@ -1,7 +1,7 @@
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -11,7 +11,16 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     # An invalid value (e.g. EXTRACTOR=banana) stops the app at startup with a clear error.
-    extractor: Literal["mock", "ollama"] = "mock"
+    # This is the DEFAULT extractor: the upload page can choose per upload (module 9, M9-3).
+    extractor: Literal["mock", "gemini"] = "mock"
+
+    # The live extractor (Google's Gemini API, free tier). The key is read from the environment only: never put
+    # it in a committed file. Without a key the live extractor is not offered, and EXTRACTOR=gemini stops startup.
+    gemini_api_key: str = ""
+    # A pinned model, not a "-latest" alias, so results do not change when Google moves the alias.
+    gemini_model: str = Field(default="gemini-3.5-flash-lite", min_length=1)
+    # How long to wait for Google's answer. The connect timeout is fixed and short (see extractors/live.py).
+    gemini_timeout_seconds: float = Field(default=60.0, gt=0)
 
     # A relative SQLite path is relative to where the app starts (the repo root in venv mode,
     # /app in Docker), so the database lands in the ./data folder either way.
@@ -43,6 +52,13 @@ class Settings(BaseSettings):
     demo_employee_password: str = Field(default="demo-employee-password", min_length=1)
     demo_manager_email: str = Field(default="demo-manager@example.com", min_length=1)
     demo_manager_password: str = Field(default="demo-manager-password", min_length=1)
+
+    @model_validator(mode="after")
+    def _live_needs_a_key(self):
+        # Checks that a key is present, not that it works (no network call at startup).
+        if self.extractor == "gemini" and not self.gemini_api_key.strip():
+            raise ValueError("EXTRACTOR=gemini needs GEMINI_API_KEY to be set (see the README, Receipt extraction).")
+        return self
 
 
 settings = Settings()

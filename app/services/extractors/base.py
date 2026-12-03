@@ -12,7 +12,14 @@ from pydantic import BaseModel, Field
 
 
 class ExtractionError(Exception):
-    """The receipt could not be read. The message is stored as receipts.failure_reason."""
+    """The receipt could not be read. The message is stored as receipts.failure_reason (and may be shown to
+    the employee). `code` is a short machine-readable reason, stored in the EXTRACTION_FAILED audit event so
+    different causes can be told apart without reading the message: "failed" (the default), or one of the
+    live extractor's "rate_limited", "unavailable", "timeout", "unusable"."""
+
+    def __init__(self, message: str = "", code: str = "failed") -> None:
+        super().__init__(message)
+        self.code = code
 
 
 class ExtractedLineItem(BaseModel):
