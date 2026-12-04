@@ -2,7 +2,7 @@
 
 A lightweight web app where employees upload receipts, AI extracts the data, the employee reviews and submits, and a manager approves or rejects.
 
-> Work in progress. So far: scaffolding, the database schema, the extractor interface with a mock extractor, the status workflow, receipt upload and storage, login with demo users, the employee pages and the manager pages. The live extractor (Google Gemini) is built and tested against a simulated service; the remaining modules come next.
+> Work in progress. So far: scaffolding, the database schema, the extractor interface with a mock extractor, the status workflow, receipt upload and storage, login with demo users, the employee and manager pages, the live extractor (Google Gemini) and the bonus features: duplicate detection, reader confidence, retry and a history of each receipt. Final tests, README and polish come next.
 
 ## Requirements
 
@@ -106,7 +106,7 @@ All status changes go through `app/services/workflow.py`, which checks that the 
 
 Any other move is refused. Fields and line items can only be edited in Review, by the owner.
 
-- **Submit rules.** Needs a merchant, a purchase date (not in the future), a total above zero, a currency, and at least one line item, each with an amount above zero and a category. Tax, if present, is not negative. All problems are reported at once.
+- **Submit rules.** Needs a merchant, a purchase date (not in the future), a total above zero, a currency, and at least one line item, each with an amount above zero and a category. Tax, if present, is not negative. The exact same file must not already be submitted or approved (see [Duplicates](#duplicates-confidence-and-history)). All problems are reported at once.
 - **Totals mismatch.** If line items plus tax differ from the total, the receipt can still be submitted; the difference goes in the audit event for the manager.
 - **Text fields.** Ends of text are trimmed and a blank value counts as missing. The currency is stored in capitals and must be three letters. A rejection needs a comment; the database check is only a backstop.
 - **Errors.** `InvalidTransition`, `PermissionDenied` and `ValidationFailed` (all `WorkflowError`) are raised before anything is written, so a refused action changes nothing.
@@ -120,6 +120,7 @@ Any other move is refused. Fields and line items can only be edited in Review, b
 - **Accepted files.** JPEG, PNG and single-page PDF, up to `MAX_UPLOAD_BYTES`, judged by the file's first bytes, not the browser's `Content-Type` or file name. Refusals: 415 wrong type, 413 too large, 400 empty. Nothing is stored on refusal.
 - **Storage.** Files go to `UPLOAD_DIR` under a random name (`<32 hex characters>.<jpg|png>`). The user's file name is kept in `receipts.original_filename` for display only, cleaned of folder parts and non-printable characters.
 - **Order of steps.** The file is streamed to a temporary name while its SHA-256 is computed, then renamed atomically; only then is the row created and committed. A row never points at a missing file, and if the row cannot be saved the file is deleted.
+- **The same file only once.** If any receipt, from any employee and in any status, was uploaded from the same bytes (SHA-256), the upload is refused with 409 and nothing is stored. The uploader gets a link to the earlier receipt only if it is their own. A failed or rejected receipt is retried or reopened instead of uploaded again.
 - **Who may upload.** Employees only; a manager gets 403. Only owners and managers can fetch a file; anyone else gets the same 404 as for a missing receipt.
 
 Design notes and limitations:
@@ -163,6 +164,28 @@ A manager who logs in lands on **Receipts** (`/`): a table of every employee's s
 - **Deciding.** A comment box with **Approve** (green) and **Reject** (red), the same colours in both themes, each asking for confirmation in a browser pop-up and switching both buttons off once the decision is sent. A rejection needs a comment: with none, nothing is saved, the box turns red and a message explains. An approval's comment is optional. Afterwards the manager is back at the table, with its filters kept and a one-time message. If the receipt was already decided (for example a second tab), a browser gets a message and a script gets `409`; the first decision stands.
 - **Limits.** Decisions cannot be undone: `APPROVED` is final and a rejected receipt goes back to the employee. There is no manager assignment, so every manager sees and can decide every submitted receipt (see Future improvements). Both buttons switch off once a decision is sent, and the pop-up makes an accidental one unlikely; two browser tabs or a script can still send two decisions, and the second is refused. The tests do not run JavaScript; row click, pop-ups, colours and layout were checked by hand.
 
+## Duplicates, confidence and history
+
+**Duplicates** (`services/duplicates.py`) are worked out when a page is shown or a receipt is submitted. Nothing extra is stored on the receipt, and the database has no unique constraint on the file or the fields. The same file is refused at upload, whatever the status of the earlier copy. The matching shown on a receipt, and the checks at submission, compare it only with receipts that are `SUBMITTED` or `APPROVED`, from every employee, so the copy submitted first is never the one flagged.
+
+| Match | Meaning | Effect on the later receipt |
+| --- | --- | --- |
+| Exact | the same file bytes (SHA-256) | cannot be uploaded, whoever uploaded the first one; copies already in the database cannot be submitted once one of them has been |
+| Near | a different file with the same merchant (ignoring capitals), purchase date, total and currency | warns; submission and approval stay possible |
+
+- **What the employee sees.** Matches among their own receipts, with a link. A near match with their own receipt makes the first *Submit* stop and show *Submit anyway*. They are not told about a near match with someone else's receipt. An exact match with someone else's file is refused without saying whose it is. The submit-time check for exact matches only matters for copies saved before the upload check existed.
+- **What the manager sees.** Every match, with the other employee's name and a link. Near matches are also recorded in the `RECEIPT_SUBMITTED` audit event (`near_duplicate_ids`).
+- **Limits.** A re-photo is caught only if all four fields are read the same way; a differently spelled merchant is missed, and two identical real purchases on one day are flagged. The mock invents data from the file bytes, so it never produces a near match on its own. The exact-file check is made by the app, not the database, so two uploads at the same instant could both pass (see Future improvements).
+
+**Reader confidence** (`services/confidence.py`) is an eye icon at the right end of a field, on receipts in `REVIEW` and `SUBMITTED`, for the employee and the manager: green (score 0.8 or more), yellow (0.5 up to 0.8), orange (above 0, below 0.5) and red (the reader left the field blank, or score 0). The eye is outlined in the dark theme and filled in the light one, and hovering it gives its meaning in words. A blank tax and the description get none.
+
+- **Undo.** Once a field differs from what the reader returned (compared with `extracted_data`), the eye gives way to an undo arrow (white in the dark theme, black in the light one) that puts the reader's value back; *Save* is still needed to keep it. Only an editable receipt has the button.
+- **Details typed in by hand** (after *Enter details manually*) show a red eye on every blank field except tax. It goes once the field is filled, and there is no reading to undo to.
+- **Line items** have no stored link to what was read, so they are matched by unchanged amounts in order, then by position between those matches. If one row was removed and its neighbor's amount edited, that edited row shows nothing; a row removed and another added in the same place counts as an edit of the removed one.
+- **The mock** scores everything it returns between 0.5 and 0.99 and leaves nothing blank except a missing tax, so with it the eyes are only green or yellow. With Gemini, orange needs a purchase date in the future or a tax larger than the total; `tests/receipts/future_date.png` is dated 2035 to show it. A receipt with a future date cannot be submitted until the date is corrected.
+
+**History.** A closed *History* section under the receipts table lists the open receipt's audit events, oldest first, for the owner and the manager. Employees see "Your manager" instead of a name, and no mention of other people's duplicate matches. Edits to fields are not recorded (see Future improvements).
+
 ## Login and users
 
 Employees and managers log in at `/login` with an email and password. Every page except `/login`, `/health` and `/static` needs a login, and logging in always leads to `/`.
@@ -199,7 +222,7 @@ Design notes and limitations:
 pytest
 ```
 
-The live extractor's tests use a simulated Gemini service, so they need no key or network. `tests/receipts/` holds 17 invented receipts (blurry, faded, rotated phone photo, a very long roll, euro with commas, a total-only slip, a not-a-receipt image and others) with a `ground_truth.json`; `python scripts/make_synthetic_receipts.py` redraws them. To check the real service, in the repo folder with the virtual environment active:
+The live extractor's tests use a simulated Gemini service, so they need no key or network. `tests/receipts/` holds 18 invented receipts (blurry, faded, rotated phone photo, a very long roll, euro with commas, a total-only slip, a future date, a not-a-receipt image and others) with a `ground_truth.json`; `python scripts/make_synthetic_receipts.py` redraws them (on another machine the fonts, and so the image bytes, may differ). To check the real service, in the repo folder with the virtual environment active:
 
 ```bat
 set GEMINI_API_KEY=your-key
@@ -207,7 +230,7 @@ set GEMINI_LIVE=1
 pytest tests\test_live_real.py -s
 ```
 
-This spends 17 free-tier requests, keeps at least 3 seconds between call starts and retries a busy (503) answer twice, and prints what was read for each receipt. `scripts/gemini_smoke_test.py` is a one-off check of the endpoint and rate limits.
+This spends 18 free-tier requests, keeps at least 3 seconds between call starts and retries a busy (503) answer twice, and prints what was read for each receipt. `scripts/gemini_smoke_test.py` is a one-off check of the endpoint and rate limits.
 
 ## Troubleshooting
 
@@ -229,7 +252,10 @@ _To be completed. Development log: `docs/AI_LOG.md`._
 - **Multi-page PDFs.** Refused today. Options: let the user pick a page, or create one receipt per page with a way to undo a wrong split.
 - **Keeping the original PDF.** Only the converted PNG is stored. Keeping the PDF would help audits and higher-quality re-conversion, at the cost of storage and serving two file kinds.
 - **Field-level edit history.** Edits overwrite the receipt's columns, the raw AI output stays in `extracted_data`, and `audit_events` records status changes only, so who changed what is not visible. Fix: a `FIELD_EDITED` event (`{field, old, new}`) or a `receipt_edits` table.
-- **Link a duplicate to its original (`duplicate_of_id`).** Uploads are checked against existing receipts with the same `file_hash`, but no link is stored. A nullable self-referencing `receipts.duplicate_of_id`, set at upload, would let a manager click through and make the flag queryable.
+- **Link a duplicate to its original (`duplicate_of_id`).** Matches are worked out each time and not stored on the receipt. A nullable self-referencing `receipts.duplicate_of_id`, set at submission, would make flagged receipts easy to filter and report on.
+- **Two identical files uploaded at the same instant.** The exact-file check reads, then writes, so two simultaneous uploads could both pass (the submit check has the same gap). A unique index on `receipts.file_hash` (one migration, after clearing any existing double entries) would make the database refuse the second.
+- **Removing a receipt.** Nothing can be deleted, so a wrongly uploaded file keeps its hash: nobody can upload it again, and a copy saved before the upload check stays unsubmittable. Letting an owner withdraw a receipt that was never submitted would fix both, with an audit event.
+- **Stronger duplicate detection.** A perceptual (image similarity) hash would catch re-photos whose fields were read differently, and looser merchant matching would catch spelling variants. Both need thresholds tuned on real receipts to avoid false alarms. Flagging duplicates in the table rows would show them without opening each receipt.
 - **Employee and manager departures.** Foreign keys block deleting a user who still has receipts, reviews or audit events. An archive process could move their rows and files to archive tables, with an `is_active` flag to disable login first. Open point: archiving a manager whose decisions other receipts reference.
 - **Manager-defined categories.** There is one company-wide `categories` list. Team-level categories need a nullable owner column, name uniqueness per scope (a batch-mode migration) and a manager screen with a permission check.
 - **Retiring categories.** A category used by line items cannot be deleted (foreign key). A lighter first step is an `is_active` flag on `categories` that the dropdown filters on; a fuller one is an archive table.
