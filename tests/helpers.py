@@ -2,6 +2,7 @@
 
 import io
 from pathlib import Path
+from uuid import uuid4
 
 import pypdfium2 as pdfium
 
@@ -44,7 +45,7 @@ def make_receipt(session, owner, **overrides):
         status=ReceiptStatus.UPLOADED,
         generated_filename="abc123.pdf",
         original_filename="lunch.pdf",
-        file_hash="a" * 64,
+        file_hash=uuid4().hex * 2,  # each receipt a different file unless a test says otherwise
     )
     fields.update(overrides)
     receipt = Receipt(**fields)

@@ -5,7 +5,9 @@
 {% block content %}
 <div class="upload-page">
   <h2>Upload New Receipt</h2>
-  {% if error %}<div class="notice notice-error" role="alert">{{ error }}</div>{% endif %}
+  {% if error %}
+  <div class="notice notice-error" role="alert">{{ error }}{% if error_link %} <a href="{{ error_link }}">Open that receipt</a>{% endif %}</div>
+  {% endif %}
   {# enctype="multipart/form-data" is what makes the browser send the file itself, not just its name.
      The field must be called "file": that is the parameter name of POST /receipts. The button turns itself
      off on the first click, so a double click cannot upload the receipt twice. #}

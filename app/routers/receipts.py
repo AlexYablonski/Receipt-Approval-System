@@ -16,7 +16,7 @@ from app.db import get_db, get_session_factory
 from app.models import Receipt, Role, User
 from app.services import storage
 from app.services.extractors import available_extractors
-from app.services.workflow import PermissionDenied, process_receipt, register_upload
+from app.services.workflow import DuplicateUpload, PermissionDenied, process_receipt, register_upload
 from app.templating import render, wants_html
 
 router = APIRouter()
@@ -73,6 +73,13 @@ def upload_receipt(
     except Exception as error:
         db.rollback()
         storage.delete_stored_file(settings.upload_dir, stored.generated_filename)
+        if isinstance(error, DuplicateUpload):
+            if wants_html(request):
+                link = f"/receipts/{error.existing_id}" if error.existing_id else None
+                return render(
+                    request, user, "upload.html", db=db, status_code=409, nav="upload", error=str(error), error_link=link
+                )
+            raise HTTPException(status_code=409, detail=str(error)) from error
         if isinstance(error, PermissionDenied):
             raise HTTPException(status_code=403, detail=str(error)) from error
         raise

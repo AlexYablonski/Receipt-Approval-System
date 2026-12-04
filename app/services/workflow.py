@@ -28,6 +28,7 @@ from app.models import (
     User,
     utcnow,
 )
+from app.services.duplicates import exact_duplicate_problem, find_duplicates, find_same_file
 from app.services.extractors import get_extractor
 from app.services.extractors.base import ExtractionError, ExtractionResult, Extractor
 
@@ -60,6 +61,15 @@ class ValidationFailed(WorkflowError):
     def __init__(self, problems: list[str]):
         super().__init__("; ".join(problems))
         self.problems = problems
+
+
+class DuplicateUpload(WorkflowError):
+    """This exact file was uploaded before (routers answer 409). `existing_id` is set only when the earlier
+    receipt belongs to the person uploading, because someone else's receipt is never described."""
+
+    def __init__(self, message: str, existing_id: int | None = None):
+        super().__init__(message)
+        self.existing_id = existing_id
 
 
 # --- the transition table -----------------------------------------------------
@@ -227,6 +237,20 @@ def set_line_items(
 # --- the upload -------------------------------------------------------------
 
 
+def _refuse_same_file(session: Session, actor: User, file_hash: str) -> None:
+    copies = find_same_file(session, file_hash)
+    if not copies:
+        return
+    own = next((other for other in copies if other.owner_id == actor.id), None)
+    if own is None:
+        raise DuplicateUpload("This exact file has already been uploaded, so it cannot be uploaded again.")
+    raise DuplicateUpload(
+        f"This exact file is already uploaded (your receipt uploaded {own.created_at:%Y-%m-%d %H:%M} UTC, "
+        f"status {own.status.value}). It cannot be uploaded twice.",
+        existing_id=own.id,
+    )
+
+
 def register_upload(
     session: Session,
     actor: User | None,
@@ -236,10 +260,11 @@ def register_upload(
     file_hash: str,
 ) -> Receipt:
     """Create a receipt in UPLOADED for a file that is already stored, plus its RECEIPT_UPLOADED event.
-    Only employees may upload. This is not a transition (there is no earlier status), so it does not use
+    Only employees may upload, and the same file only once (DuplicateUpload). This is not a transition (there is no earlier status), so it does not use
     transition(). Nothing is committed; the caller commits, then starts process_receipt."""
     if actor is None or actor.role != Role.EMPLOYEE:
         raise PermissionDenied("Only employees may upload receipts.")
+    _refuse_same_file(session, actor, file_hash)
     receipt = Receipt(
         owner_id=actor.id,
         status=ReceiptStatus.UPLOADED,
@@ -341,7 +366,9 @@ def _totals_mismatch(receipt: Receipt, items: list[LineItem]) -> dict[str, int] 
 def submit_problems(session: Session, receipt: Receipt) -> list[str]:
     """Everything that would stop this receipt being submitted right now (the same checks `submit` makes),
     without submitting. Lets a page show the real problems before it asks about a totals mismatch."""
-    return _submit_problems(receipt, _line_items(session, receipt))
+    problems = _submit_problems(receipt, _line_items(session, receipt))
+    duplicate = exact_duplicate_problem(receipt, find_duplicates(session, receipt))
+    return problems + [duplicate] if duplicate else problems
 
 
 def totals_mismatch(session: Session, receipt: Receipt) -> dict[str, int] | None:
@@ -354,17 +381,19 @@ def totals_mismatch(session: Session, receipt: Receipt) -> dict[str, int] | None
 
 
 def submit(session: Session, receipt: Receipt, actor: User | None) -> None:
-    """REVIEW -> SUBMITTED. Raises ValidationFailed, listing every problem, if the receipt is incomplete.
-    A totals mismatch does not block submission; it is recorded in the audit event for the manager."""
+    """REVIEW -> SUBMITTED. Raises ValidationFailed, listing every problem, if the receipt is incomplete or its
+    exact file is already submitted. A totals mismatch or a near duplicate does not block submission; both are
+    recorded in the audit event for the manager."""
     _require_status(receipt, ReceiptStatus.REVIEW)
     _check_move(receipt, ReceiptStatus.SUBMITTED, actor)
-    items = _line_items(session, receipt)
-    problems = _submit_problems(receipt, items)
+    problems = submit_problems(session, receipt)
     if problems:
         raise ValidationFailed(problems)
-    transition(
-        session, receipt, ReceiptStatus.SUBMITTED, actor, {"totals_mismatch": _totals_mismatch(receipt, items)}
-    )
+    detail: dict[str, Any] = {"totals_mismatch": _totals_mismatch(receipt, _line_items(session, receipt))}
+    near = find_duplicates(session, receipt).near  # every owner's, even those the employee is not shown
+    if near:
+        detail["near_duplicate_ids"] = [other.id for other in near]
+    transition(session, receipt, ReceiptStatus.SUBMITTED, actor, detail)
 
 
 def reopen(session: Session, receipt: Receipt, actor: User | None) -> None:

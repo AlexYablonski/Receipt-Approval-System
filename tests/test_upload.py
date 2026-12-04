@@ -12,7 +12,7 @@ from sqlalchemy import func, select
 from app.config import settings
 from app.models import AuditEvent, Receipt, ReceiptStatus as S
 from app.services.workflow import PermissionDenied, register_upload
-from tests.helpers import make_pdf
+from tests.helpers import make_pdf, make_receipt
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"fake image bytes"
 PDF = make_pdf()
@@ -477,3 +477,69 @@ def test_a_live_failure_stores_its_code_and_message_and_the_retry_uses_live_agai
 
     assert asked == ["gemini", "gemini"]  # the retry went to the extractor chosen at upload, not the default
     assert receipt.status is S.REVIEW
+
+
+# --- the same file twice (module 10) ------------------------------------------
+
+
+def test_the_same_file_cannot_be_uploaded_twice(act_as, upload, session, employee, upload_dir):
+    act_as(employee)
+    upload()
+    first = session.scalars(select(Receipt)).one()
+
+    response = upload(filename="renamed.png")  # the bytes decide, not the name
+
+    assert response.status_code == 409
+    assert "your receipt uploaded" in response.json()["detail"] and "status REVIEW" in response.json()["detail"]
+    assert count(session, Receipt) == 1
+    assert stored_files(upload_dir) == [upload_dir / first.generated_filename]
+    assert event_types(session, first.id).count("RECEIPT_UPLOADED") == 1
+
+
+@pytest.mark.parametrize("status", list(S))
+def test_a_copy_in_any_status_blocks_the_upload(act_as, upload, session, employee, status):
+    make_receipt(session, employee, status=status, file_hash=hashlib.sha256(PNG).hexdigest())
+    act_as(employee)
+
+    assert upload().status_code == 409
+    assert count(session, Receipt) == 1
+
+
+def test_a_browser_is_given_a_link_to_its_own_earlier_copy(act_as, client, session, employee):
+    act_as(employee)
+    files = {"file": ("lunch.png", PNG, "image/png")}
+    client.post("/receipts", files=files, headers={"accept": "text/html"}, follow_redirects=False)
+    first = session.scalars(select(Receipt)).one()
+
+    response = client.post("/receipts", files=files, headers={"accept": "text/html"}, follow_redirects=False)
+
+    assert response.status_code == 409
+    assert "already uploaded" in response.text
+    assert f'<a href="/receipts/{first.id}">Open that receipt</a>' in response.text
+
+
+def test_someone_elses_copy_is_refused_without_naming_it(act_as, client, session, employee, other_employee, upload_dir):
+    other_employee.name = "Secret Colleague"
+    session.commit()
+    make_receipt(
+        session, other_employee, file_hash=hashlib.sha256(PNG).hexdigest(), original_filename="private.png"
+    )
+    act_as(employee)
+
+    response = client.post(
+        "/receipts", files={"file": ("lunch.png", PNG, "image/png")}, headers={"accept": "text/html"}
+    )
+
+    assert response.status_code == 409
+    assert "has already been uploaded" in response.text
+    for secret in ("Secret Colleague", "private.png", "Open that receipt", "status "):
+        assert secret not in response.text
+    assert count(session, Receipt) == 1
+    assert stored_files(upload_dir) == []
+
+
+def test_a_manager_is_still_refused_as_a_manager(act_as, upload, session, employee, manager):
+    make_receipt(session, employee, file_hash=hashlib.sha256(PNG).hexdigest())
+    act_as(manager)
+
+    assert upload().status_code == 403  # not 409, which would confirm that the file exists
