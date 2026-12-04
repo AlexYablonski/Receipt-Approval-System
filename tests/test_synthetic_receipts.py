@@ -30,7 +30,7 @@ def test_there_are_the_kinds_of_receipt_the_plan_asked_for():
         "blurry.png", "retail_tax.png", "corporate_invoice_vat.png", "restaurant_tip.png", "hotel_multinight.png", "fuel.png",
         "taxi_gbp.png", "total_only.png", "french_eur_comma.png", "gbp_vat_included.png", "faded_thermal.png",
         "phone_photo_rotated.jpg", "long_thermal.png", "discount_line.png", "german_ambiguous_date.png",
-        "near_duplicate_of_retail_tax.jpg", "not_a_receipt.png",
+        "near_duplicate_of_retail_tax.jpg", "not_a_receipt.png", "future_date.png",
     }
     assert set(TRUTH) == expected
 
@@ -106,6 +106,7 @@ def test_a_perfect_reading_of_each_receipt_gives_the_ground_truth(name, data):
     # The confidence rules react to exactly the receipts built to trigger them.
     assert (result.confidence["total"] == live.SCORE_WEAK) == bool(data.get("totals_mismatch"))
     assert (result.confidence["purchase_date"] == live.SCORE_WEAK) == bool(data.get("ambiguous_date"))
+    assert (result.confidence["purchase_date"] == live.SCORE_SUSPECT) == bool(data.get("future_date"))
 
 
 def test_a_model_that_finds_nothing_in_the_not_a_receipt_image_ends_in_a_failure():

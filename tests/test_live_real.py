@@ -5,7 +5,7 @@
         set GEMINI_LIVE=1
         pytest tests\\test_live_real.py -s
 
-It sends the 17 synthetic receipts (invented content only; free-tier data may be used by Google) and spends 17 of
+It sends the 18 synthetic receipts (invented content only; free-tier data may be used by Google) and spends 18 of
 the free tier's requests. It keeps at least 3 seconds between call starts to stay under 15 requests per minute, and retries a busy (503) or rate-limited (429) answer twice after 20 seconds. A receipt only has to match on
 the fields listed in its "must" list in ground_truth.json (the hard ones, such as the faded and blurry
 receipts, are judged on fewer fields). With -s it prints a table of what was read for every receipt.

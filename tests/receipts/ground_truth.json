@@ -105,6 +105,24 @@
       "line_items_cents"
     ]
   },
+  "future_date.png": {
+    "merchant": "Summit Expo Center",
+    "purchase_date": "2035-03-15",
+    "currency": "USD",
+    "total_cents": 20736,
+    "tax_cents": 1536,
+    "line_items_cents": [
+      15000,
+      4200
+    ],
+    "must": [
+      "purchase_date",
+      "total_cents",
+      "currency"
+    ],
+    "notes": "dated far in the future on purpose: the date score drops to the lowest level (an orange eye)",
+    "future_date": true
+  },
   "gbp_vat_included.png": {
     "merchant": "The Corner Bookshop",
     "purchase_date": "2026-11-05",

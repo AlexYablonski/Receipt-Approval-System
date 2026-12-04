@@ -324,6 +324,23 @@ def phone_photo():
     )
 
 
+def future_date():
+    items = [("Exhibit booth deposit", 15000), ("Printed banner", 4200)]
+    subtotal = sum(c for _, c in items)
+    tax = round(subtotal * 8 / 100)
+    lines = [
+        ("c", "SUMMIT EXPO CENTER", 34), ("c", "200 Example Plaza, Testville", 22), ("c", "2035-03-15   10:30", 22), ("rule",),
+        *table_lines([(n, money(c)) for n, c in items]), ("rule",),
+        ("r", "Subtotal", money(subtotal), 24), ("r", "Tax 8%", money(tax), 24), ("r", "TOTAL USD", money(subtotal + tax), 30),
+    ]
+    return draw_lines(lines), truth(
+        "Summit Expo Center", date(2035, 3, 15), "USD", subtotal + tax, tax, [c for _, c in items],
+        ["purchase_date", "total_cents", "currency"],
+        notes="dated far in the future on purpose: the date score drops to the lowest level (an orange eye)",
+        future_date=True,
+    )
+
+
 def not_a_receipt():
     image = Image.new("RGB", (640, 480), (150, 200, 240))
     pen = ImageDraw.Draw(image)
@@ -347,7 +364,7 @@ def main():
         ("hotel_multinight.png", hotel), ("fuel.png", fuel), ("taxi_gbp.png", taxi), ("total_only.png", total_only),
         ("french_eur_comma.png", french_euro_comma), ("gbp_vat_included.png", gbp_vat_included),
         ("faded_thermal.png", faded_thermal), ("blurry.png", blurry), ("long_thermal.png", long_thermal),
-        ("discount_line.png", discount_line), ("german_ambiguous_date.png", german_ambiguous_date), ("not_a_receipt.png", not_a_receipt),
+        ("discount_line.png", discount_line), ("german_ambiguous_date.png", german_ambiguous_date), ("future_date.png", future_date), ("not_a_receipt.png", not_a_receipt),
     ]:
         image, data = builder()
         save(name, image, data, out)
