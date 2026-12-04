@@ -23,6 +23,20 @@
     {% endif %}
   {% endif %}
 
+  {% for other in duplicates.exact %}
+  <div class="notice notice-error"><strong>Duplicate file.</strong> This exact file is already submitted:
+    <a href="/receipts/{{ other.id }}">your receipt uploaded {{ other.created_at|utc }} UTC</a>.
+    {% if selected.status.value == "REVIEW" %}This one cannot be submitted.{% endif %}</div>
+  {% endfor %}
+  {% if other_exact %}
+  <div class="notice notice-error"><strong>Duplicate file.</strong> This exact file has already been submitted.
+    {% if selected.status.value == "REVIEW" %}This receipt cannot be submitted.{% endif %}</div>
+  {% endif %}
+  {% for other in duplicates.near %}
+  <div class="notice notice-warn"><strong>Possible duplicate.</strong> Same merchant, date, total and currency as
+    <a href="/receipts/{{ other.id }}">your receipt uploaded {{ other.created_at|utc }} UTC</a>.</div>
+  {% endfor %}
+
   {% if mismatch %}
   <div class="notice notice-warn">
     <strong>The totals do not match.</strong>

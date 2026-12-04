@@ -20,6 +20,9 @@ from app.auth import get_current_user
 from app.db import get_db, get_session_factory
 from app.models import Category, LineItem, Receipt, ReceiptStatus as S, Review, Role, User
 from app.routers import manager
+from app.services.confidence import HINTS, field_marks
+from app.services.duplicates import find_duplicates
+from app.services.history import receipt_history
 from app.services.money import format_cents, parse_money
 from app.services.receipt_list import COLUMNS, parse_filters, query_receipts
 from app.services.workflow import (
@@ -103,17 +106,27 @@ def _selected_context(
         review = db.scalar(select(Review).where(Review.receipt_id == receipt.id).order_by(Review.id.desc()).limit(1))
         # While typed-but-unsaved values are on show, the mismatch must describe those values, not the saved ones.
         mismatch = typed_mismatch if form is not None else totals_mismatch(db, receipt)
+    shown_form = form if form is not None else _form_from_receipt(db, receipt)
+    all_categories = list(db.scalars(select(Category.name).order_by(Category.name)))
+    duplicates = find_duplicates(db, receipt)
     return {
         "filters": filters,
         "qsx": f"?{query}" if query else "",
         "selected": receipt,
         "page_path": f"/receipts/{receipt.id}",
-        "form": form if form is not None else _form_from_receipt(db, receipt),
+        "form": shown_form,
         "problems": problems or [],
         "editable": editable,
         "review": review,
         "mismatch": mismatch,
-        "category_names": list(db.scalars(select(Category.name).order_by(Category.name))) if editable else [],
+        "category_names": all_categories if editable else [],
+        "conf": field_marks(receipt, shown_form, all_categories),
+        "conf_hints": HINTS,
+        # Only the employee's own matches are described. An exact match with someone else's receipt is reported
+        # without details, because it stops the submission.
+        "duplicates": duplicates.owned_by(receipt.owner_id),
+        "other_exact": bool(duplicates.exact) and not duplicates.owned_by(receipt.owner_id).exact,
+        "history": receipt_history(db, receipt, receipt.owner),
     }
 
 
@@ -341,9 +354,17 @@ def save_receipt(
     found = submit_problems(db, receipt)
     if found:
         return show_problems(found, None)
-    if action == "submit" and totals_mismatch(db, receipt) is not None:
-        flash(request, "Line items plus tax do not match the total. Check the highlighted fields, or press Submit anyway.", "warning")
-        return _back_to(request, receipt.id)
+    if action == "submit":
+        # Warnings do not block, but each is shown once before "Submit anyway" sends the receipt.
+        warnings = []
+        if totals_mismatch(db, receipt) is not None:
+            warnings.append("Line items plus tax do not match the total. Check the highlighted fields, or press Submit anyway.")
+        if find_duplicates(db, receipt).owned_by(user.id).near:
+            warnings.append("This looks like a receipt you already submitted. Check the notice below, or press Submit anyway.")
+        if warnings:
+            for warning in warnings:
+                flash(request, warning, "warning")
+            return _back_to(request, receipt.id)
     try:
         submit(db, receipt, user)
         db.commit()

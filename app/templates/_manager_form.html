@@ -1,14 +1,15 @@
 {# The receipt as the employee submitted it (read-only: a disabled fieldset disables every field in it), then, for a
    receipt that is waiting, the comment box with Approve and Reject, then the messages about it. #}
+{% from "_macros.html" import field_icon %}
 {% set bad = " invalid" if mismatch else "" %}
 <div class="receipt-form">
   <p class="submitted-by">Employee: <strong>{{ selected.owner.name }}</strong> ({{ selected.owner.email }})</p>
   <fieldset class="fields" disabled>
-    <label>Merchant <input type="text" value="{{ selected.merchant or '' }}"></label>
-    <label>Purchase date <input type="date" value="{{ selected.purchase_date.isoformat() if selected.purchase_date else '' }}"></label>
-    <label>Currency <input type="text" size="4" value="{{ selected.currency or '' }}"></label>
-    <label>Total <input type="text" class="amount{{ bad }}" value="{{ selected.total_cents|money }}"></label>
-    <label>Tax <input type="text" class="amount{{ bad }}" value="{{ selected.tax_cents|money }}"></label>
+    <label>Merchant <span class="field"><input type="text" value="{{ selected.merchant or '' }}">{{ field_icon(conf, conf_hints, "merchant") }}</span></label>
+    <label>Purchase date <span class="field"><input type="date" value="{{ selected.purchase_date.isoformat() if selected.purchase_date else '' }}">{{ field_icon(conf, conf_hints, "purchase_date") }}</span></label>
+    <label>Currency <span class="field"><input type="text" size="4" value="{{ selected.currency or '' }}">{{ field_icon(conf, conf_hints, "currency") }}</span></label>
+    <label>Total <span class="field"><input type="text" class="amount{{ bad }}" value="{{ selected.total_cents|money }}">{{ field_icon(conf, conf_hints, "total") }}</span></label>
+    <label>Tax <span class="field"><input type="text" class="amount{{ bad }}" value="{{ selected.tax_cents|money }}">{{ field_icon(conf, conf_hints, "tax") }}</span></label>
     <label>Description <textarea rows="2">{{ selected.description or '' }}</textarea></label>
 
     <h4>Line items</h4>
@@ -16,6 +17,7 @@
       <thead><tr><th>Amount</th><th>Category</th><th></th></tr></thead>
       <tbody>
         {% for amount, category in rows %}
+        {% set row_marks = conf.rows[loop.index0] if conf else None %}
         {% include "_line_item_row.html" %}
         {% endfor %}
       </tbody>

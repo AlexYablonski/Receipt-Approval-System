@@ -1,3 +1,4 @@
+{% from "_macros.html" import field_icon %}
 {% set status = selected.status.value %}
 
 {% if status in ("UPLOADED", "PROCESSING") %}
@@ -18,11 +19,11 @@
   {# A disabled fieldset disables every field in it, which is how a locked receipt is shown. #}
   <fieldset class="fields"{% if not editable %} disabled{% endif %}>
     {% set bad = " invalid" if mismatch else "" %}
-    <label>Merchant <input type="text" name="merchant" value="{{ form.merchant }}"></label>
-    <label>Purchase date <input type="date" name="purchase_date" value="{{ form.purchase_date }}"></label>
-    <label>Currency <input type="text" name="currency" maxlength="3" size="4" value="{{ form.currency }}" placeholder="USD"></label>
-    <label>Total <input type="text" name="total" inputmode="decimal" class="amount{{ bad }}" value="{{ form.total }}"></label>
-    <label>Tax <input type="text" name="tax" inputmode="decimal" class="amount{{ bad }}" value="{{ form.tax }}"></label>
+    <label>Merchant <span class="field"><input type="text" name="merchant" value="{{ form.merchant }}">{{ field_icon(conf, conf_hints, "merchant", editable) }}</span></label>
+    <label>Purchase date <span class="field"><input type="date" name="purchase_date" value="{{ form.purchase_date }}">{{ field_icon(conf, conf_hints, "purchase_date", editable) }}</span></label>
+    <label>Currency <span class="field"><input type="text" name="currency" maxlength="3" size="4" value="{{ form.currency }}" placeholder="USD">{{ field_icon(conf, conf_hints, "currency", editable) }}</span></label>
+    <label>Total <span class="field"><input type="text" name="total" inputmode="decimal" class="amount{{ bad }}" value="{{ form.total }}">{{ field_icon(conf, conf_hints, "total", editable) }}</span></label>
+    <label>Tax <span class="field"><input type="text" name="tax" inputmode="decimal" class="amount{{ bad }}" value="{{ form.tax }}">{{ field_icon(conf, conf_hints, "tax", editable) }}</span></label>
     <label>Description <textarea name="description" rows="2">{{ form.description }}</textarea></label>
 
     <h4>Line items</h4>
@@ -32,6 +33,7 @@
           <thead><tr><th>Amount</th><th>Category</th><th></th></tr></thead>
           <tbody id="line-items-body">
             {% for amount, category in form.rows %}
+            {% set row_marks = conf.rows[loop.index0] if conf else None %}
             {% include "_line_item_row.html" %}
             {% endfor %}
           </tbody>
@@ -44,7 +46,6 @@
       <aside class="cheatsheet" aria-label="Categories">
         <h5>Categories</h5>
         <ul>{% for name in category_names %}<li>{{ name }}</li>{% endfor %}</ul>
-        <p class="note">Type a name from this list. Matching ignores capital letters.</p>
       </aside>
       <datalist id="categories">{% for name in category_names %}<option value="{{ name }}">{% endfor %}</datalist>
       {% endif %}
@@ -54,9 +55,11 @@
   {% if editable %}
   <div class="buttons">
     <button type="submit" name="action" value="save">Save</button>
-    {% if mismatch %}
+    {% if mismatch or duplicates.near %}
+    {% set concern = "The totals do not match" if mismatch else "This looks like a receipt you already submitted" %}
+    {% if mismatch and duplicates.near %}{% set concern = "The totals do not match and this looks like a receipt you already submitted" %}{% endif %}
     <button type="submit" name="action" value="submit_anyway" class="primary"
-            onclick="return confirm('The totals do not match. Submit this receipt anyway? You will not be able to edit it unless your manager rejects it.')">Submit anyway</button>
+            onclick="return confirm('{{ concern }}. Submit this receipt anyway? You will not be able to edit it unless your manager rejects it.')">Submit anyway</button>
     {% else %}
     <button type="submit" name="action" value="submit" class="primary"
             onclick="return confirm('Submit this receipt for approval? You will not be able to edit it unless your manager rejects it.')">Submit</button>

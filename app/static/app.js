@@ -14,7 +14,7 @@ document.addEventListener("click", (event) => {
       receipt. Unsaved edits are dropped, as they are by every other way of leaving the form. */
 document.addEventListener("click", (event) => {
   const bare = event.target === document.documentElement || event.target === document.body ||
-    event.target.matches("main.content, .workspace");
+    event.target.matches("main.content, .workspace, .table-column");
   if (!bare) return;
   const close = document.querySelector("a.close-preview");
   if (close) close.click();
@@ -30,7 +30,10 @@ document.addEventListener("keydown", (event) => {
   const names = Array.from(document.querySelectorAll("#categories option"), (option) => option.value);
   if (names.some((name) => name.toLowerCase() === typed)) return;
   const first = names.find((name) => name.toLowerCase().startsWith(typed));
-  if (first) box.value = first;
+  if (first) {
+    box.value = first;
+    showFieldIcon(box); // setting a value from code fires no "input" event
+  }
 });
 
 /* 4. The status filter is a drop-down list inside a scrolling table, which would cut the list off. Position it
@@ -81,4 +84,36 @@ document.addEventListener("click", (event) => {
   document.documentElement.dataset.theme = next;
   try { localStorage.setItem("theme", next); } catch (e) { /* storage blocked: the choice lasts until the page closes */ }
   showThemeButton();
+});
+
+/* 7. While a field holds what the reader returned it shows the confidence eye; once edited, the undo button, which
+      puts that value back (still to be saved). After a save the server decides again. */
+function cents(text) {
+  const parts = /^([0-9]{1,12})(?:\.([0-9]{1,2}))?$/.exec(text);
+  return parts ? Number(parts[1]) * 100 + Number((parts[2] || "").padEnd(2, "0")) : null;
+}
+function sameValue(typed, read, kind) {
+  // The same comparison as _same in services/confidence.py.
+  const value = typed.trim();
+  if (!value || !read) return value === read;
+  if (kind === "money") return cents(value) !== null && cents(value) === cents(read);
+  return value.toLowerCase() === read.toLowerCase();
+}
+function showFieldIcon(input) {
+  const wrapper = input.closest && input.closest(".field");
+  const source = wrapper && wrapper.querySelector("[data-read]");
+  if (!source) return;
+  const edited = !sameValue(input.value, source.dataset.read, source.dataset.kind);
+  const eye = wrapper.querySelector(".eye");
+  const undo = wrapper.querySelector(".undo");
+  if (eye) eye.hidden = edited;
+  if (undo) undo.hidden = !edited;
+}
+document.addEventListener("input", (event) => showFieldIcon(event.target));
+document.addEventListener("click", (event) => {
+  const undo = event.target.closest("button.undo");
+  if (!undo) return;
+  const input = undo.closest(".field").querySelector("input");
+  input.value = undo.dataset.read;
+  showFieldIcon(input);
 });

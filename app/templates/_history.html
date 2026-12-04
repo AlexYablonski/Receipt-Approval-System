@@ -1,0 +1,12 @@
+{# The receipt's audit events (services/history.py), closed until clicked. #}
+{% if history %}
+<details class="history">
+  <summary>History of {{ selected.original_filename }} ({{ history|length }})</summary>
+  <ol>
+    {% for entry in history %}
+    <li><span class="when">{{ entry.when|utc }} UTC</span> <strong>{{ entry.who }}</strong> {{ entry.what }}
+      {% for note in entry.notes %}<div class="note">{{ note }}</div>{% endfor %}</li>
+    {% endfor %}
+  </ol>
+</details>
+{% endif %}

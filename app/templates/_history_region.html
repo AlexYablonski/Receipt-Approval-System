@@ -1,0 +1,5 @@
+{# The open receipt's history, under the table (module 10). The pane is swapped on its own by HTMX, so its response
+   carries a copy marked hx-swap-oob ("out of band"), which HTMX puts here as well. #}
+<div id="history-region"{% if oob %} hx-swap-oob="true"{% endif %}>
+  {% if selected %}{% include "_history.html" %}{% endif %}
+</div>

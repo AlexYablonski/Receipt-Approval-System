@@ -13,7 +13,10 @@ from sqlalchemy.orm import Session
 
 from app.auth import get_current_user, require_manager
 from app.db import get_db
-from app.models import LineItem, Receipt, Review, User
+from app.models import Category, LineItem, Receipt, Review, User
+from app.services.confidence import HINTS, field_marks
+from app.services.duplicates import find_duplicates
+from app.services.history import receipt_history
 from app.services.money import format_cents
 from app.services.receipt_list import MANAGER_COLUMNS, MANAGER_SORT_COLUMNS, MANAGER_VISIBLE, parse_filters, query_manager_receipts
 from app.services.workflow import InvalidTransition, ValidationFailed, approve, reject, totals_mismatch
@@ -45,6 +48,7 @@ def _back_to_table(request: Request) -> RedirectResponse:
 def _selected_context(
     request: Request,
     db: Session,
+    user: User,
     receipt: Receipt,
     problems: list[str] | None,
     comment: str,
@@ -54,12 +58,26 @@ def _selected_context(
     filters = parse_filters(request.query_params, MANAGER_SORT_COLUMNS)
     query = filters.query()
     items = db.scalars(select(LineItem).where(LineItem.receipt_id == receipt.id).order_by(LineItem.id))
+    rows = [(format_cents(item.amount_cents), item.category.name if item.category else "") for item in items]
+    # The same text values the template shows, so the colours can be compared with what was read.
+    shown = {
+        "merchant": receipt.merchant or "",
+        "purchase_date": receipt.purchase_date.isoformat() if receipt.purchase_date else "",
+        "currency": receipt.currency or "",
+        "total": format_cents(receipt.total_cents),
+        "tax": format_cents(receipt.tax_cents),
+        "rows": rows,
+    }
     return {
         "filters": filters,
         "qsx": f"?{query}" if query else "",
         "selected": receipt,
         "page_path": f"/manager/receipts/{receipt.id}",
-        "rows": [(format_cents(item.amount_cents), item.category.name if item.category else "") for item in items],
+        "rows": rows,
+        "conf": field_marks(receipt, shown, list(db.scalars(select(Category.name)))),
+        "conf_hints": HINTS,
+        "duplicates": find_duplicates(db, receipt),  # every employee's
+        "history": receipt_history(db, receipt, user),
         # Every decision so far, newest first: a resubmitted receipt shows the earlier rejections too.
         "reviews": list(db.scalars(select(Review).where(Review.receipt_id == receipt.id).order_by(Review.id.desc()))),
         "mismatch": totals_mismatch(db, receipt),
@@ -83,7 +101,7 @@ def _workspace(
 ):
     """The whole receipts page: the table, and the detail pane when a receipt is selected."""
     if selected is not None:
-        context = _selected_context(request, db, selected, problems, comment, comment_invalid)
+        context = _selected_context(request, db, user, selected, problems, comment, comment_invalid)
         filters = context["filters"]
     else:
         filters = parse_filters(request.query_params, MANAGER_SORT_COLUMNS)
@@ -119,7 +137,7 @@ def pane_fragment(
     receipt_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(get_current_user)
 ):
     receipt = _visible_receipt(db, receipt_id)
-    context = _selected_context(request, db, receipt, None, "", False)
+    context = _selected_context(request, db, user, receipt, None, "", False)
     return render(request, user, "_manager_pane_fragment.html", fragment=True, **context)
 
 

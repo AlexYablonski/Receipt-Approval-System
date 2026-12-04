@@ -178,3 +178,42 @@ button.approve { background: #1a7f4b; border-color: #1a7f4b; }
 button.approve:hover { background: #146a3e; }
 button.reject { background: #c0392b; border-color: #c0392b; }
 button.reject:hover { background: #a5311f; }
+
+/* Reader confidence: an eye at the right end of a field that still holds what was read, or an undo button once it
+   is edited (module 10). The input makes room for it. On a date field it sits left of the browser's calendar
+   button. In light mode the eye is filled, because thin coloured outlines are hard to tell apart there. */
+:root, :root[data-theme="dark"] { --eye-green: #4cd08a; --eye-yellow: #facc15; --eye-orange: #fb8a3c; --eye-red: #f4605a; }
+:root[data-theme="light"] { --eye-green: #15803d; --eye-yellow: #d4a800; --eye-orange: #e8650c; --eye-red: #c81e1e; }
+.field { position: relative; display: flex; }
+.field > input { flex: 1; min-width: 0; }
+/* Not on a date field: padding there would push the calendar button under the icon. */
+.field:has(> .eye:not([hidden]), > .undo:not([hidden])) > input:not([type="date"]) { padding-right: 1.6rem; }
+.field > .eye, .field > .undo { position: absolute; right: 0.35rem; top: 50%; transform: translateY(-50%); display: flex; }
+.field > .eye[hidden], .field > .undo[hidden] { display: none; }
+.eye svg, .undo svg { width: 1.05rem; height: 1.05rem; fill: none; stroke: currentColor; stroke-width: 2.2; }
+.field:has(input[type="date"]) > .eye, .field:has(input[type="date"]) > .undo { right: 2.1rem; }
+table.line-items .field:has(> .eye:not([hidden]), > .undo:not([hidden])) > input { padding-right: 1.25rem; }
+table.line-items .field > .eye, table.line-items .field > .undo { right: 0.25rem; }
+table.line-items .eye svg, table.line-items .undo svg { width: 0.9rem; height: 0.9rem; }
+.eye-green { color: var(--eye-green); }
+.eye-yellow { color: var(--eye-yellow); }
+.eye-orange { color: var(--eye-orange); }
+.eye-red { color: var(--eye-red); }
+:root[data-theme="light"] .eye svg path { fill: currentColor; }
+:root[data-theme="light"] .eye svg circle { fill: #fff; stroke: none; }
+/* A bare arrow: white in the dark theme, black in the light one. */
+button.undo { padding: 0.05rem; border: 0; border-radius: 0.2rem; background: transparent; color: #fff; }
+:root[data-theme="light"] button.undo { color: #000; }
+button.undo:hover { background: var(--hover); }
+
+/* The open receipt's history, under the table. The heading is a full-width bar, and the space around it belongs to
+   the history, so a click that just misses it does not count as a click on the background (which closes the
+   receipt). */
+.table-column { min-width: 0; }
+#history-region:has(.history) { padding: 0.75rem 0 2.5rem; }
+.history { font-size: 0.82rem; }
+.history summary { cursor: pointer; overflow-wrap: anywhere; padding: 0.7rem 0.8rem; border: 1px solid var(--border); border-radius: 0.3rem; background: var(--surface); }
+.history summary:hover { background: var(--hover); }
+.history ol { list-style: none; margin: 0.4rem 0 0; padding: 0; }
+.history li { padding: 0.3rem 0; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
+.history .when { color: var(--muted); margin-right: 0.5rem; }

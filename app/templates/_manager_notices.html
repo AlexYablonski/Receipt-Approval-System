@@ -17,6 +17,16 @@
   </div>
   {% endif %}
 
+  {% for other in duplicates.exact %}
+  <div class="notice notice-error"><strong>Duplicate file.</strong> The exact same file was submitted earlier:
+    <a href="/manager/receipts/{{ other.id }}">{{ other.owner.name }}'s receipt uploaded {{ other.created_at|utc }} UTC</a>.</div>
+  {% endfor %}
+  {% for other in duplicates.near %}
+  <div class="notice notice-warn"><strong>Possible duplicate{% if other.owner_id != selected.owner_id %} from another employee{% endif %}.</strong>
+    Same merchant, date, total and currency as
+    <a href="/manager/receipts/{{ other.id }}">{{ other.owner.name }}'s receipt uploaded {{ other.created_at|utc }} UTC</a>.</div>
+  {% endfor %}
+
   {% for review in reviews %}
     {% if review.decision.value == "rejected" %}
     <div class="notice notice-error">

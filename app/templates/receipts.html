@@ -6,7 +6,10 @@
 {% set oob = False %}
 {% include "_selected_style.html" %}
 <div class="workspace">
-  {% include "_table_region.html" %}
+  <div class="table-column">
+    {% include "_table_region.html" %}
+    {% include "_history_region.html" %}
+  </div>
   {% include "_pane.html" %}
 </div>
 {% endblock %}

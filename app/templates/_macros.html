@@ -11,3 +11,18 @@
   {%- if status.value in ("UPLOADED", "PROCESSING") %}<span class="spinner" aria-hidden="true"></span>{% endif -%}
   {{ status.value }}</span>
 {%- endmacro %}
+{# What sits at the right end of a field (services/confidence.py): the eye that shows the reader's confidence, or,
+   once the field is edited, a button that puts the reader's value back. It goes inside a span.field next to its
+   input. On a form that can be edited both are written out and one is hidden, so app.js can swap them while the
+   person types; data-read and data-kind tell it what to compare with. The hover text says what a colour means, so
+   it does not rest on colour alone. #}
+{% macro field_icon(marks, hints, name, editable=False) -%}
+{%- set m = marks[name] if marks else None -%}
+{%- if m and m.eye and (editable or not m.edited) -%}
+<span class="eye eye-{{ m.eye }}" role="img" aria-label="{{ hints[m.eye] }}" title="{{ hints[m.eye] }}" data-read="{{ m.read }}" data-kind="{{ m.kind }}"{% if m.edited %} hidden{% endif %}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></span>
+{%- endif -%}
+{%- if m and m.undo and editable -%}
+{%- set hint = "Undo my edit: put back " ~ m.read if m.read else "Undo my edit: the reader read nothing here" -%}
+<button type="button" class="undo" tabindex="-1" aria-label="Undo my edit" title="{{ hint }}" data-read="{{ m.read }}" data-kind="{{ m.kind }}"{% if not m.edited %} hidden{% endif %}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg></button>
+{%- endif -%}
+{%- endmacro %}
